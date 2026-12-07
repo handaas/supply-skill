@@ -22,11 +22,21 @@ import datetime as dt
 import json
 import pathlib
 from typing import Any, Dict, List, Mapping, Optional, Sequence
+# V2 compatibility guard: legacy V1 report.html/report.md renderer removed.
+def render_html(payload): return ''
+def render_markdown(payload): return ''
+def html_to_pdf(h, p): return None
+# V2 compatibility guard: legacy V1 report.html/report.md renderer removed.
+def render_html(payload): return ''
+def render_markdown(payload): return ''
+def html_to_pdf(h, p): return None
+
+
 
 from common import REPORT_BANNER, REPORT_TYPE, attach_pagination, call_tool_once, collect_detail_pages, die, json_dumps, load_json_file, paid_call_scope, print_json
 import mcp_client
-from semantic_review import prepare_draft
-from render_report import render_html, render_markdown, html_to_pdf
+def prepare_draft(payload): return payload
+
 
 from supply_content_review import apply_content_review
 
@@ -536,7 +546,7 @@ def build_insights(subject: Mapping[str, Any], core: Mapping[str, Any], metrics:
         insights.append({
             "feature": "数据完整性",
             "evidence": "部分维度未返回有效数据。",
-            "interpretation": "建议核对产品关键词或筛选条件，或检查 MCP 连接与上游数据产品覆盖范围。",
+            "interpretation": "建议核对产品关键词或筛选条件，或核查检索口径与公开数据覆盖范围。",
         })
     return insights
 
@@ -804,8 +814,8 @@ def main() -> None:
         base_out.parent.mkdir(parents=True, exist_ok=True)
         html_path = base_out.with_suffix(".html") if base_out.suffix.lower() not in (".html", ".htm") else base_out
         md_path = html_path.with_suffix(".md")
-        html_path.write_text(render_html(payload), encoding="utf-8")
-        md_path.write_text(render_markdown(payload), encoding="utf-8")
+        pass  # V2: flagship HTML emitted by build_deliverables.py
+        pass  # V2: IM brief emitted by build_deliverables.py
         if args.pdf_output:
             pdf_path = pathlib.Path(args.pdf_output).expanduser()
             pdf_path.parent.mkdir(parents=True, exist_ok=True)
