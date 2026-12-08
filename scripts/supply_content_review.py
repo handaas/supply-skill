@@ -17,7 +17,7 @@ from collections import Counter
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Mapping
 
-_UNIT_UNDECLARED = "（上游原值，单位未声明）"
+_UNIT_UNDECLARED = "（公开记录原值，单位未声明）"
 
 
 def _text(value: Any) -> str:
@@ -168,14 +168,14 @@ def _fix_enterprises(core: Dict[str, Any]) -> List[Dict[str, Any]]:
             reviewed = dict(row)
             main = _join_tags(reviewed.get("主营产品"))
             if main.endswith("…") or main.endswith("..."):
-                main += "（上游返回文本截断，未补齐）"
+                main += "（公开登记记录文本截断，未补齐）"
             reviewed["主营产品"] = main
             reviewed["注册资本"] = _capital_text(reviewed.get("注册资本"))
             reason = _text(reviewed.get("推荐理由"))
             if reason and reason != "-":
                 reasons.append(reason)
                 if reason.endswith("…") or reason.endswith("..."):
-                    reviewed["推荐理由"] = reason + "（上游文案，原文截断）"
+                    reviewed["推荐理由"] = reason + "（公开登记文案，原文截断）"
             out.append(reviewed)
     core["enterprise_records"] = out
 
@@ -185,7 +185,7 @@ def _fix_enterprises(core: Dict[str, Any]) -> List[Dict[str, Any]]:
             if isinstance(row, dict):
                 reason = _text(row.get("关联理由"))
                 if reason.endswith("…") or reason.endswith("..."):
-                    row["关联理由"] = reason + "（上游文案，原文截断）"
+                    row["关联理由"] = reason + "（公开登记文案，原文截断）"
 
     sections = core.get("sections")
     if isinstance(sections, list):
@@ -194,13 +194,13 @@ def _fix_enterprises(core: Dict[str, Any]) -> List[Dict[str, Any]]:
                 continue
             if section.get("key") == "enterprise_records":
                 note = _text(section.get("note"))
-                note = re.sub(r"上游命中(?:总数)*", "上游命中总数", note)
+                note = re.sub(r"(?:上游|公开记录)命中(?:总数)*", "公开记录命中总数", note)
                 note = re.sub(r"(?:当前样本)+", "当前样本", note)
                 section["note"] = note
                 section["columns"] = [("企业名称", "企业名称"), ("主营产品", "主营产品"), ("城市", "城市"),
                                       ("注册资本", "注册资本"), ("成立时间", "成立时间"), ("推荐理由", "推荐理由")]
             elif section.get("key") == "product_relation":
-                section["note"] = "下游产品→关键词→上游关联文案；文案为上游生成，不是采购意向、订单或供应商资格证明"
+                section["note"] = "下游产品→关键词→公开记录关联文案；文案为数据源自动生成，不是采购意向、订单或供应商资格证明"
             elif section.get("key") == "factory_qualification":
                 section["note"] = "已验厂/工厂型企业仅为平台字段在当前企业样本中的比例；不认定资质有效性、采购适配或合作风险"
     return out, reasons
@@ -314,9 +314,9 @@ def _build_insights(report: Dict[str, Any], core: Dict[str, Any], entries: List[
         repeated, count = counter.most_common(1)[0]
         if count >= 2:
             insights.append({
-                "feature": "上游推荐文案",
+                "feature": "数据源推荐文案",
                 "evidence": f"当前样本 {len(reasons)} 条推荐理由中，有 {count} 条使用同一段模板文案。",
-                "interpretation": "推荐理由是上游生成的关联说明，属于营销/解释文案，不是采购需求、订单、供应商资格或合作证据；重复出现不代表更多需求。",
+                "interpretation": "推荐理由是数据源自动生成的关联说明，属于营销/解释文案，不是采购需求、订单、供应商资格或合作证据；重复出现不代表更多需求。",
             })
     if metrics.get("高级筛选企业数"):
         insights.append({
@@ -375,7 +375,7 @@ def _build_abstract(report: Dict[str, Any], entries: List[str]) -> str:
     if empty:
         empty_text = "以下维度查询成功但未返回记录：" + "、".join(empty) + "；成功空结果不等于接口失败"
         if metrics:
-            empty_text += "，相关计数按上游原值保留"
+            empty_text += "，相关计数按公开登记记录原值保留"
         parts.append(empty_text + "，明细不补造。")
     if metrics:
         parts.append("关键指标包括：" + "、".join(f"{m.get('label')} {m.get('value')}" for m in metrics[:5]) + "。")

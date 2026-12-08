@@ -39,6 +39,7 @@ def prepare_draft(payload): return payload
 
 
 from supply_content_review import apply_content_review
+from supply_conclusions import synthesize_supply_conclusions
 
 SAMPLE_PATH = pathlib.Path(__file__).resolve().parent.parent / "assets" / "report.example.json"
 
@@ -260,7 +261,7 @@ def build_core_analysis(products: Any, enterprises: Any, filter_list: Any, subje
         reg_rmb = item.get("regCapitalRmb")
         reg_text = ""
         if isinstance(reg_rmb, (int, float)) and reg_rmb > 0:
-            reg_text = f"{reg_rmb:g}（上游原值，单位未声明）"
+            reg_text = f"{reg_rmb:g}（公开记录原值，单位未声明）"
         else:
             reg = item.get("regCapital") if isinstance(item.get("regCapital"), dict) else {}
             if reg:
@@ -360,7 +361,7 @@ def build_core_analysis(products: Any, enterprises: Any, filter_list: Any, subje
          "chart": {"name": "下游行业", "value": "记录数", "orient": "v"},
          "columns": [("下游行业", "下游行业"), ("记录数", "记录数")]},
         {"key": "enterprise_records", "title": "下游企业明细", "kind": "table",
-         "note": f"上游命中 {enterprise_total} 家，本次归纳 {len(enterprise_rows)} 家",
+         "note": f"公开记录命中 {enterprise_total} 家，本次归纳 {len(enterprise_rows)} 家",
          "columns": [("企业名称", "企业名称"), ("主营产品", "主营产品"), ("城市", "城市"), ("注册资本", "注册资本"), ("成立时间", "成立时间"), ("推荐理由", "推荐理由")]},
         {"key": "product_relation", "title": "产品关联", "kind": "table",
          "note": "下游产品(headWord)→关键词(tailWord)→关联理由（来源：factoryRecommendReason）",
@@ -656,7 +657,7 @@ def _assemble(subject: Mapping[str, Any], core: Mapping[str, Any], metrics: Sequ
             "quality_report": quality_report,
         },
     }
-    return apply_content_review(report)
+    return synthesize_supply_conclusions(apply_content_review(report))
 
 
 def _enterprise_filters(filters: Mapping[str, Any]) -> Dict[str, Any]:
@@ -723,7 +724,8 @@ def build_payload(keywords: str, filters: Mapping[str, Any], page_size: int, max
     metrics = build_metrics(products, enterprises, filter_list)
     _derive_core_metrics(metrics, core if isinstance(core, dict) else {})
     report = _assemble(subject, core, metrics, dry_run=False)
-    return attach_pagination(report, {"下游企业": enterprises, "高级筛选企业清单": filter_list})
+    report = attach_pagination(report, {"下游企业": enterprises, "高级筛选企业清单": filter_list})
+    return synthesize_supply_conclusions(report)
 
 
 def _derive_core_metrics(metrics: List[Dict[str, Any]], core: Mapping[str, Any]) -> List[Dict[str, Any]]:

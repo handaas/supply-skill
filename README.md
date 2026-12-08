@@ -1,49 +1,58 @@
-# 产业链下游产品与候选客群挖掘 Skill（`supply-skill` V2）
+# 产业链下游产品与候选客群挖掘（supply-skill）
 
-> 基于 HandaaS 公开企业大数据 MCP，采用 **V2 高质量交付物驱动架构**，输出**单一旗舰双态 HTML（交互看板 + 原生 A4 打印/PDF）+ 领域原生 Office（.xlsx/.docx/.pptx）+ IM 决策速报 + `data.json`**，全面适配 Antigravity、WorkBuddy、Claude Code、Codex 与 Cursor。
+基于公开产业链上下游图谱与企业主营产品数据的下游拓客工具，支持按原料/器件关键词映射下游应用场景与候选制造企业，输出交互式 HTML 看板、4 工作表 Excel 跟进台账、Markdown 摘要速报与结构化 `data.json`。
 
 ## 一句话安装
 
 ```bash
 pip install -r supply-skill/requirements.txt
-# （可选）配置远端 MCP 专属环境变量；未配置时自动连接本地 handaas-mcp-server
+# （可选）配置远程服务专属环境变量；未配置时自动连接本地 handaas-mcp-server
 export SUPPLY_MCP_URL="https://mcp.handaas.com/supply/supply_bigdata"
 export SUPPLY_MCP_TOKEN="<你的专属令牌>"
 ```
 
+> **令牌安全提示**：专属 `SUPPLY_MCP_TOKEN` 由你妥善保管，仅通过受控环境变量或客户端密钥设置注入，**切勿提交到 Git 代码仓库、写入 URL、日志或对话记录中**；如发生泄露请立即轮换。
 
-> **令牌安全提示**：专属 `*_MCP_TOKEN` 由你妥善保管，仅通过受控环境变量或客户端密钥设置注入，请勿写入 URL、代码仓库、日志或对话记录中，如发生泄露请立即轮换。
 ## 快速上手
 
-### 1. 离线样例 5 秒验通（不消耗 MCP 额度）
+### 1. 环境检查与离线样例验通（不消耗接口额度）
+
+`--dry-run` 仅使用内置示例数据验证脚本与输出流程，不调用真实数据接口：
 
 ```bash
+python3 supply-skill/scripts/validate_config.py --allow-placeholders
 python3 supply-skill/scripts/collect_data.py \
-  --keywords "芯片封装材料" --dry-run \
-  --output-dir supply-skill/output/v2/dry_demo \
+  --keywords "工业传感器" \
+  --dry-run \
+  --output-dir supply-skill/output/dry_demo \
   --build
 ```
 
-### 2. 真实分析三步闭环（含出版级 A4 PDF）
+### 2. 真实产业链下游挖掘（含可选 PDF）
 
 ```bash
-# Step 1: 采集、清洗与建模
 python3 supply-skill/scripts/collect_data.py \
-  --keywords "芯片封装材料" --address "江苏省" \
-  --max-pages 1 \
-  --output supply-skill/output/v2/case1/data.json
+  --keywords "伺服电机" \
+  --address "广东省" \
+  --max-pages 2 \
+  --output-dir supply-skill/output/case1 \
+  --build --pdf
 
-# Step 2 (可选): 宿主 AI 基于 data.json 写入 ai_insights.json
-
-# Step 3: 一键编译全套 V2 交付物 + 质量门禁（--pdf 同步导出 A4 PDF）
+# 基于已有 data.json 重编译与质量复检
 python3 supply-skill/scripts/build_deliverables.py \
-  --input supply-skill/output/v2/case1/data.json \
-  --output-dir supply-skill/output/v2/case1 \
+  --input supply-skill/output/case1/data.json \
+  --output-dir supply-skill/output/case1 \
   --pdf
+
+python3 supply-skill/scripts/verify_gate.py --dir supply-skill/output/case1
 ```
 
-### 3. 交付质量门禁复检
+## 交付物清单
 
-```bash
-python3 supply-skill/scripts/verify_gate.py --dir supply-skill/output/v2/case1
-```
+| 文件 | 用途 |
+| --- | --- |
+| `产业链下游拓客雷达看板_<主体>.html` | 离线交互式下游拓客看板（内嵌 SVG 图表，支持筛选、CSV 导出与 A4 打印） |
+| `产业链下游拓客台账_<主体>.xlsx` | 4 工作表 Excel 跟进台账（总览与口径、下游候选企业 CRM、下游行业产品映射、城市分布与术语） |
+| `产业链拓客速报_<主体>.md` | 精简 Markdown 摘要速报 |
+| `data.json` | 清洗后的结构化产业链数据与 `quality_report` |
+| `产业链下游拓客雷达看板_<主体>.pdf` | 传入 `--pdf` 时导出的 A4 PDF |

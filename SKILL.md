@@ -1,75 +1,78 @@
 ---
 name: supply-skill
 description: >-
-  基于公开企业大数据 MCP 的 V2 高质量决策交付 Skill：产业链下游产品与候选客群挖掘。
-  产出单一旗舰双态 HTML（浏览器交互看板 + 原生 A4 出版级打印/PDF 导出）、领域原生 Office 台账/文档（.xlsx/.docx/.pptx）、IM 决策速报与结构化 data.json。
-  触发词：产业链下游、下游客户、下游产品、拓客清单、工厂客户筛选、供应链寻商。
+  基于公开产业链上下游知识图谱与企业主营产品数据的下游产品映射与候选客群挖掘工具，支持依据核心原料、零部件或器件关键词映射下游应用场景，筛选具备制造产能或验厂标识的候选企业，并支持高新、外贸、地区与注册资本组合条件筛选。
+  输出交互式 HTML 拓客看板（支持 A4 打印与 PDF 导出）、多工作表 Excel 跟进台账、Markdown 摘要速报与结构化 data.json。
+  触发词：产业链下游、下游客户、下游产品映射、供应链拓客、原材料找客户、零部件找买家、产业带筛选。
 ---
 
-# 产业链下游产品与候选客群挖掘（`supply-skill` V2 高质量交付物架构）
+# 产业链下游产品与候选客群挖掘（supply-skill）
 
-> **核心理念**：彻底抛弃旧版 A4 灰条纹八股模板与“草稿黄条 + 二次审校”仪式，采用**单一旗舰双态 HTML（交互看板 + 原生 A4 打印/PDF）+ 领域原生 Office + IM 决策速报 + 结构化 `data.json`**，确保在 Antigravity、WorkBuddy、Claude Code、Codex、Cursor 等任意智能体上交付同等高水准成品。
+基于产业链上下游图谱与公开企业主营产品记录，依据上游原料、器件或工艺关键词映射下游应用场景与配套产品，生成可筛选、可分配跟进的候选制造企业名录。
 
-## 一、分析前需求澄清（有歧义时触发）
+## 1. 适用业务场景
 
-若用户仅提供企业名或宽泛需求（分析范围、可选穿透维度或分页预算尚不明确），调用 MCP 前先发一轮轻量澄清表单（每题首项内置 `(推荐)` 猜想；用户已明确需求则直接跳过）：
+- **原料/零部件找下游买家**：输入核心原材料或零部件关键词（如碳纤维、工业传感器、伺服电机），自动映射对应下游行业与终端应用场景，输出关联候选企业清单。
+- **制造产能与产业带筛选**：区分具备自有制造产能的工厂型与已验厂企业，统计城市集中度（CR3），辅助销售团队按核心产业带划片跟进。
+- **多条件高级组合筛选**：叠加地区、主营产品、高新技术企业、外贸属性、注册资本区间等条件，输出独立口径的企业候选池。
 
-1. **分析深度与穿透范围（多选，未选即在交付物中彻底隐藏零空壳）**：`核心指标与全维画像（推荐）` / `L4 深度关联核验（单一专属 MCP 内化工具，推荐）` / `导出出版级 A4 PDF`
-2. **明细采样分页预算（单选）**：`快速 1 页（默认初筛，--max-pages 1）` / `标准 5 页（推荐，兼顾规律与成本，--max-pages 5）` / `深度 20 页（全量深挖，--max-pages 20）`
-
-## 二、跨智能体 V2 标准三步闭环（强制执行）
-
-无论在何种宿主智能体中运行，均须通过内置脚本完成交付，**严禁跳过脚本手写简版交付物**（任意工作目录均可用 `python3 <SKILL_DIR>/scripts/...` 执行）：
-
-### Step 1：MCP 采集、第一步数据清洗与领域建模（`collect_data.py`）
+## 2. 支持的查询模式与命令参数示例
 
 ```bash
-# 采集清洗并落盘 data.json（加 --build 可跳过 Step 2 一键直出成品；--dry-run 离线样例验通）
+# 1. 按原料/器件关键词映射下游行业与候选企业并一键生成交付物
 python3 <SKILL_DIR>/scripts/collect_data.py \
-  --keywords "芯片封装材料" --address "江苏省" \
-  --max-pages 1 \
-  --output <输出目录>/data.json
+  --keywords "伺服电机" \
+  --address "广东省" \
+  --max-pages 2 \
+  --output-dir <输出目录> \
+  --build
+
+# 2. 叠加主营产品、高新、外贸与注册资本条件（同步导出 PDF）
+python3 <SKILL_DIR>/scripts/collect_data.py \
+  --keywords "改性塑料" \
+  --main-products "注塑件" \
+  --advanced-address "江苏省" \
+  --is-high-tech 1 \
+  --reg-capital-min 1000 \
+  --max-pages 2 \
+  --output-dir <输出目录> \
+  --build --pdf
+
+# 离线样例验证（不消耗接口额度）
+python3 <SKILL_DIR>/scripts/collect_data.py \
+  --keywords "工业传感器" \
+  --dry-run \
+  --output-dir <输出目录> \
+  --build
 ```
 
-- **MCP 回数第一步自动清洗**：去重、日期/金额格式归一、异常噪声标记与隔离，透明沉淀「数据问题发现以及处理方式」。
-- **按需直隐**：传入 `--no-deep-probe` 等裁剪参数时，对应看板卡片、Excel Sheet 与速报章节彻底隐藏，零空壳。
-
-### Step 2：宿主 AI 深度推理增强（推荐，非阻塞）
-
-阅读 `<输出目录>/data.json` 后，宿主 AI 可发挥综合推理能力编写 `<输出目录>/ai_insights.json`（可选）：
-
-```json
-{
-  "executive_highlights": [
-    {"tone": "navy", "tag": "核心研判", "title": "精炼标题", "body": "含具体量化事实与业务判断"},
-    {"tone": "warn", "tag": "重点关注", "title": "风险或边界提示", "body": "客观列出关键异常与核查要点"},
-    {"tone": "ok", "tag": "行动建议", "title": "优先落地抓手", "body": "明确下一步商务或核验动作"}
-  ]
-}
-```
-
-> 若跳过 Step 2，不传 `--insights` 也能由内置领域模型直出完整高质成品，**绝不显示“草稿黄条”**。
-
-### Step 3：一键编译全套 V2 交付物 + 质量门禁（`build_deliverables.py`）
+已有 `data.json` 时可单独编译与复检：
 
 ```bash
-python3 <SKILL_DIR>/scripts/build_deliverables.py \
-  --input <输出目录>/data.json \
-  --insights <输出目录>/ai_insights.json \
-  --output-dir <输出目录> \
-  [--pdf]
+python3 <SKILL_DIR>/scripts/build_deliverables.py --input <输出目录>/data.json --output-dir <输出目录> [--pdf]
+python3 <SKILL_DIR>/scripts/verify_gate.py --dir <输出目录>
 ```
 
-自动产出以下 V2 成品并执行 `verify_gate.py` 质检（返回 `"ok": true` 后才可交付）：
-1. **单一旗舰双态 HTML**：顶部 2×2「核心决策研判摘要」+ 7 类结论性关键词语义高亮 + Bento 正式三段「口径与边界」+「数据问题发现以及处理方式」+ 领域专属可视化画布 + 离线首屏 SVG + 术语注释；原生支持 `@media print` 出版级 A4 打印与 `--pdf` 同源 PDF 导出。
-2. **领域原生 Office 文件**：CRM/核查 Excel（`.xlsx`）及该域专属 Word（`.docx`）或 PPTX（`.pptx`）。
-3. **IM 决策速报（`产业链拓客速报_<主体>.md`）**：企微/飞书群聊直发，关键词重点加粗。
-4. **结构化数据包（`data.json`）**：保留完整清洗数据与 `quality_report`。
+## 3. 交付物清单及用途
 
-## 三、质量、文案与安全铁律
+| 文件名 | 用途 |
+| --- | --- |
+| `产业链下游拓客雷达看板_<主体>.html` | 离线交互式 HTML 看板，展示下游行业与城市分布图表、应用场景矩阵与可筛选候选企业台账（支持 CSV 导出与 A4 打印） |
+| `产业链下游拓客台账_<主体>.xlsx` | 4 工作表 Excel 台账（含 `总览与口径`、`下游候选企业CRM`、`下游行业与产品映射`、`城市分布与术语注释`） |
+| `产业链拓客速报_<主体>.md` | 适合销售团队同步的 Markdown 摘要速报 |
+| `data.json` | 清洗后的结构化产业链数据与 `quality_report` |
+| `产业链下游拓客雷达看板_<主体>.pdf` | 传入 `--pdf` 时导出的 A4 PDF |
 
-1. **正式口径与零甩锅**：口径直接列明「数据范围 / 参考依据 / 需要注意的点」；清洗统一命名为「数据问题发现以及处理方式」。严禁出现 `不能据此推断总体`、`明细含未完整采集的来源`、`MCP 回数质检与清洗`、`数据草稿`、`严禁将样本金额`。
-2. **数值原精度与空值**：所有占比、持股与金额保留上游原始精度；`-` 表未披露，`0` 表真实为零。
-3. **凭证与预算安全**：仅读取本 Skill 专属 `SUPPLY_MCP_URL` / `SUPPLY_MCP_TOKEN`（未设则自动回退本地 stdio），绝不打印任何密钥或签名。
+## 4. 数据口径与边界
 
-详见 `references/deliverable-spec.md` 与 `references/mcp-tools-reference.md`（若存在）。
+- **关联文案边界**：候选企业的「关联理由/推荐理由」来源于产业链知识图谱的公开匹配说明，反映行业与产品关联可能性，不构成已确认采购意向、订单或合格供应商资格证明。
+- **独立检索口径**：关键词下游候选池与多条件高级筛选池在报告中分层呈现、不作混同；部分注册资本未声明币种或单位时按公开记录原值标注。
+- **空值约定**：`-` 表示未披露，`0` 表示确认为零。
+
+## 5. 运行依赖与配置说明
+
+- **运行环境**：Python 3.10+、Node.js（预渲染离线 SVG 图表）；导出 PDF 需 Chromium 或 Playwright。执行 `pip install -r supply-skill/requirements.txt` 安装依赖。
+- **服务配置**：远程模式配置专属环境变量 `SUPPLY_MCP_URL` 与 `SUPPLY_MCP_TOKEN`；未配置时自动连接本地 `handaas-mcp-server/supply-mcp-server/server/mcp_server.py`。
+- **凭证安全**：令牌仅通过受控环境变量或客户端密钥设置注入，切勿提交到 Git 仓库、写入 URL 或打印到日志中。
+
+详见 [交付物规范](references/deliverable-spec.md) 与 [接口参考](references/mcp-tools-reference.md)。

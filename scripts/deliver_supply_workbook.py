@@ -69,7 +69,7 @@ def build_supply_workbook(payload: Mapping[str, Any], out_path: pathlib.Path) ->
     wb = openpyxl.Workbook()
     ws1 = wb.active
     ws1.title = "总览与口径"
-    ws1["A1"] = f"{kw} · 产业链下游拓客作战台账"
+    ws1["A1"] = f"{kw} · 产业链下游拓客跟进台账"
     ws1["A1"].font = TITLE_FONT
     ws1.merge_cells("A1:D1")
     meta_rows = [
