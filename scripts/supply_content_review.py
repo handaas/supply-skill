@@ -85,6 +85,8 @@ def _fix_caliber(report: Dict[str, Any]) -> None:
     for key, label in labels:
         if _text(subject.get(key)):
             parts.append(f"{label}={subject[key]}")
+    if subject.get("sample_provinces"):
+        parts.append("下游企业抽样省份=" + "、".join(subject["sample_provinces"]))
     if _text(subject.get("reg_capital_min")) and _text(subject.get("reg_capital_max")):
         parts.append(f"注册资本={subject['reg_capital_min']}-{subject['reg_capital_max']} 万元")
     elif _text(subject.get("reg_capital_min")):
@@ -99,15 +101,22 @@ def _fix_caliber(report: Dict[str, Any]) -> None:
     if adv:
         core = report.get("core_analysis") or {}
         status = (core.get("source_status") or {}).get("advanced_filter_list")
-        verification = ("接口受阻，未验证条件生效" if status in {"error", "blocked", "unsupported"}
-                        else "仅记录已发送条件，不独立验证生效")
+        coverage = core.get("advanced_filter_coverage") or {}
+        if coverage.get("issue") == "UNSUPPORTED_ADDRESS_EXCLUSION":
+            verification = "地区排除条件未通过校验"
+        else:
+            verification = ("接口受阻，未验证条件生效" if status in {"error", "blocked", "unsupported"}
+                            else "仅记录已发送条件，不独立验证生效")
         parts.append("独立高级筛选条件：" + "；".join(adv) + f"（{verification}）")
     caliber["match_type"] = "；".join(parts)
+    has_cap = bool((report.get("core_analysis") or {}).get("reg_capital_rmb"))
     caliber["limit"] = (
-        "高级筛选是独立的全库企业筛选，不与关键词下游产品/企业结果求交集，也不能据此推断采购意向；"
-        "清单最多返回 500 条。行业分布按下游产品条目统计，企业地域分布按当前企业样本统计，二者不是同一总体；"
-        "注册资本单位未声明，不做规模分桶。"
+        "高级筛选的企业范围独立于关键词下游结果。报告最多收录 500 条高级筛选明细。"
+        "行业分布按下游产品条目统计，企业地域与制造属性分布按当前去重样本统计，二者分层对照；"
+        + ("注册资本仅对明确声明人民币及单位的记录执行万元换算与分档，未声明单位记录单列未披露。" if has_cap else "注册资本按公开记录原值呈现，未声明单位记录不做换算分档。")
     )
+    if caliber.get("advanced_filter_note"):
+        caliber["limit"] += caliber["advanced_filter_note"]
 
 
 def _fix_products(core: Dict[str, Any]) -> tuple[List[Dict[str, Any]], List[str]]:
@@ -170,7 +179,9 @@ def _fix_enterprises(core: Dict[str, Any]) -> List[Dict[str, Any]]:
             if main.endswith("…") or main.endswith("..."):
                 main += "（公开登记记录文本截断，未补齐）"
             reviewed["主营产品"] = main
-            reviewed["注册资本"] = _capital_text(reviewed.get("注册资本"))
+            raw_cap = _text(reviewed.get("注册资本"))
+            if "万" not in raw_cap and "元" not in raw_cap:
+                reviewed["注册资本"] = _capital_text(raw_cap)
             reason = _text(reviewed.get("推荐理由"))
             if reason and reason != "-":
                 reasons.append(reason)
@@ -197,8 +208,9 @@ def _fix_enterprises(core: Dict[str, Any]) -> List[Dict[str, Any]]:
                 note = re.sub(r"(?:上游|公开记录)命中(?:总数)*", "公开记录命中总数", note)
                 note = re.sub(r"(?:当前样本)+", "当前样本", note)
                 section["note"] = note
-                section["columns"] = [("企业名称", "企业名称"), ("主营产品", "主营产品"), ("城市", "城市"),
-                                      ("注册资本", "注册资本"), ("成立时间", "成立时间"), ("推荐理由", "推荐理由")]
+                section["columns"] = [("企业名称", "企业名称"), ("主营产品", "主营产品"), ("地区", "地区"),
+                                      ("注册资本", "注册资本"), ("成立时间", "成立时间"), ("工厂型企业", "工厂型企业"),
+                                      ("是否已验厂", "是否已验厂"), ("推荐理由", "推荐理由")]
             elif section.get("key") == "product_relation":
                 section["note"] = "下游产品→关键词→公开记录关联文案；文案为数据源自动生成，不是采购意向、订单或供应商资格证明"
             elif section.get("key") == "factory_qualification":
@@ -349,12 +361,17 @@ _FAILED_LABELS = (
 
 def _failed_dimensions(core: Mapping[str, Any]) -> List[str]:
     statuses = core.get("source_status") if isinstance(core.get("source_status"), Mapping) else {}
-    return [label for key, label in _FAILED_LABELS if statuses.get(key) == "error"]
+    coverage = core.get("advanced_filter_coverage") or {}
+    return [label for key, label in _FAILED_LABELS if statuses.get(key) == "error"
+            and (key != "advanced_filter_list" or coverage.get("issue") != "UNSUPPORTED_ADDRESS_EXCLUSION")]
 
 
 def _empty_dimensions(core: Mapping[str, Any]) -> List[str]:
     statuses = core.get("source_status") if isinstance(core.get("source_status"), Mapping) else {}
-    return [label for key, label in _FAILED_LABELS if statuses.get(key) == "empty"]
+    coverage = core.get("advanced_filter_coverage") or {}
+    sample_count_covers_empty = coverage.get("sample_rows") == 0 and coverage.get("total") is None
+    return [label for key, label in _FAILED_LABELS if statuses.get(key) == "empty"
+            and (key != "advanced_filter_list" or not sample_count_covers_empty)]
 
 
 def _build_abstract(report: Dict[str, Any], entries: List[str]) -> str:
@@ -368,6 +385,12 @@ def _build_abstract(report: Dict[str, Any], entries: List[str]) -> str:
         scopes.append("当前企业样本")
     parts = [f"本报告以产品关键词“{_text(subject.get('keywords'))}”为检索对象，按实际返回呈现"
              + ("、".join(scopes) if scopes else "查询边界与数据状态") + "。"]
+    scope_note = (report.get("caliber") or {}).get("advanced_filter_note")
+    if scope_note:
+        parts.append(scope_note)
+    sample = core.get("downstream_sample") or {}
+    if sample.get("note"):
+        parts.append(sample["note"])
     failed = _failed_dimensions(core)
     if failed:
         parts.append("以下接口受阻，相关字段与数量缺失：" + "、".join(failed) + "；不据此推断为零或无结果。")

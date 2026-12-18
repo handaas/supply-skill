@@ -10,7 +10,7 @@ This report is **keyword-driven** by product names (``--keywords``,
 comma-separated). Workflow:
   1. ``supply_get_down_stream_products`` → downstream product catalog by industry.
   2. ``supply_get_down_stream_enterprises`` → downstream enterprises (with filters).
-  3. ``advanced_filter_get_enterprise_count`` / ``advanced_filter_get_enterprise_list``
+  3. ``advanced_filter_get_enterprise_list``
      → refined prospect list via advanced filters (``!`` prefix = negation).
 
 This file never prints secrets; MCP credentials live in the server's own .env.
@@ -21,21 +21,34 @@ import argparse
 import datetime as dt
 import json
 import pathlib
-from typing import Any, Dict, List, Mapping, Optional, Sequence
-# V2 compatibility guard: legacy V1 report.html/report.md renderer removed.
-def render_html(payload): return ''
-def render_markdown(payload): return ''
-def html_to_pdf(h, p): return None
-# V2 compatibility guard: legacy V1 report.html/report.md renderer removed.
-def render_html(payload): return ''
-def render_markdown(payload): return ''
-def html_to_pdf(h, p): return None
+import re
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
-
-
-from common import REPORT_BANNER, REPORT_TYPE, attach_pagination, call_tool_once, collect_detail_pages, die, json_dumps, load_json_file, paid_call_scope, print_json
+from common import REPORT_BANNER, REPORT_TYPE, billing_unconfirmed, collect_detail_pages, die, json_dumps, load_json_file, paid_call_scope, print_json
+from founded_leaf_pagination import enterprise_key, extend_founded_leaves
+import page_checkpoint
+from partitioned_pagination import Partition, collect_partitioned_pages
 import mcp_client
+from supply_scenarios import (
+    DOWNSTREAM_DISPLAY_LIMIT,
+    MAX_DOWNSTREAM_PAGE_SIZE,
+    _compute_stratification,
+    aggregate_reason_highlights,
+    call_advanced_filter_safe,
+    dedup_enterprises,
+    downstream_count_capped,
+    downstream_province,
+    downstream_sample_evidence,
+    downstream_sample_note,
+    normalize_advanced_filter_args,
+    safe_call_tool,
+)
+
+
 def prepare_draft(payload): return payload
+def render_html(payload): return ""
+def render_markdown(payload): return ""
+def html_to_pdf(h, p): return None
 
 
 from supply_content_review import apply_content_review
@@ -128,14 +141,7 @@ def _int(value: Any) -> Optional[int]:
 
 
 def _safe_call(tool: str, arguments: Dict[str, Any]) -> Any:
-    try:
-        result = call_tool_once(mcp_client.call_tool, tool, arguments)
-        # Detect API error responses (405, etc.) and return error marker
-        if _is_api_error(result):
-            return {"_error": "API错误", "_raw": result}
-        return result
-    except Exception as exc:
-        return {"_error": str(exc)}
+    return safe_call_tool(tool, arguments)
 
 
 def _safe_total(payload: Any) -> Any:
@@ -156,6 +162,18 @@ def _payload_status(payload: Any) -> str:
     return "empty"
 
 
+def _advanced_filter_note(core: Mapping[str, Any]) -> str:
+    coverage = core.get("advanced_filter_coverage") or {}
+    if coverage.get("issue") == "UNSUPPORTED_ADDRESS_EXCLUSION":
+        return "地区排除仅支持单独排除部分省级行政区。请改用正向地区清单。"
+    notes = []
+    if coverage.get("total") is None and coverage.get("sample_rows") is not None:
+        notes.append(f"高级筛选返回 {coverage['sample_rows']:,} 条样本记录，未提供匹配总量。")
+    if coverage.get("province_exclusions"):
+        notes.append("地区排除按其余已列省级地区查询，未匹配到地区的记录可能不在内。")
+    return "".join(notes)
+
+
 # --------------------------------------------------------------------------- #
 # Subject
 # --------------------------------------------------------------------------- #
@@ -166,13 +184,19 @@ def build_subject(keywords: str, filters: Mapping[str, Any]) -> Dict[str, Any]:
         "matchKeyword": keywords,
         "main_products": filters.get("main_products") or "",
         "address": filters.get("address") or "",
+        **({"sample_provinces": filters["sample_provinces"]} if filters.get("sample_provinces") else {}),
+        **({"sample_founded_periods": filters["sample_founded_periods"]} if filters.get("sample_founded_periods") else {}),
         "is_high_tech": filters.get("is_high_tech") or "",
         "is_top_enterprise": filters.get("is_top_enterprise") or "",
         "is_foreign_trade": filters.get("is_foreign_trade") or "",
+        "factory_inspection_type": filters.get("factory_inspection_type") or "",
         "reg_capital_min": filters.get("reg_capital_min") if filters.get("reg_capital_min") is not None else "",
         "reg_capital_max": filters.get("reg_capital_max") if filters.get("reg_capital_max") is not None else "",
         "advanced_filter_address": filters.get("advanced_address") or "",
         "advanced_enterprise_type": filters.get("enterprise_type") or "",
+        "advanced_oper_status": filters.get("oper_status") or "",
+        "advanced_name": filters.get("advanced_name") or "",
+        "advanced_industries": filters.get("advanced_industries") or "",
     }
 
 
@@ -182,11 +206,18 @@ def build_metrics(products: Any, enterprises: Any, filter_list: Any) -> List[Dic
     if prod_total is not None:
         metrics.append({"label": "下游产品关联记录", "value": _text(prod_total), "hint": "按下游行业分组的记录数；非 SKU/产品条目数"})
     ent_total = _safe_total(enterprises)
-    if ent_total is not None:
+    pagination = enterprises.get("_pagination", {}) if isinstance(enterprises, dict) else {}
+    if pagination.get("at_display_limit"):
+        metrics.append({"label": "下游企业检索展示上限", "value": f"{pagination['display_limit']:,} 条",
+                        "hint": "来源展示的记录上限，实际主体总量未知"})
+    elif ent_total is not None and pagination.get("total_is_reliable") is False:
+        metrics.append({"label": "下游企业检索登记量", "value": f"{ent_total} 条",
+                        "hint": "来源披露的记录条数，企业样本按主体归并"})
+    elif ent_total is not None:
         metrics.append({"label": "下游企业数", "value": _text(ent_total), "hint": "下游企业检索命中条数"})
     list_total = _safe_total(filter_list)
     if list_total is not None:
-        metrics.append({"label": "高级筛选企业数", "value": _text(list_total), "hint": "高级筛选条件下符合企业数（直接取自清单接口 total，不单独购买数量接口）"})
+        metrics.append({"label": "高级筛选企业数", "value": _text(list_total), "hint": "清单返回的符合条件企业总数"})
     return [m for m in metrics if m.get("value") not in ("", None, "-")]
 
 
@@ -217,24 +248,48 @@ def build_caliber(subject: Mapping[str, Any], core: Optional[Mapping[str, Any]] 
         advanced_inputs.append(f"address={subject.get('advanced_filter_address')}")
     if subject.get("advanced_enterprise_type"):
         advanced_inputs.append(f"enterpriseType={subject.get('advanced_enterprise_type')}")
+    advanced_note = _advanced_filter_note(core or {})
     if advanced_inputs:
         statuses_value = core.get("source_status") if isinstance(core, Mapping) else None
         statuses: Mapping[str, Any] = statuses_value if isinstance(statuses_value, Mapping) else {}
         blocked = "error" in (
             statuses.get("advanced_filter_list"),
         )
-        verification = "仅已发送；接口受阻，未验证条件生效" if blocked else "仅记录已发送条件，不独立验证条件生效"
+        coverage = (core or {}).get("advanced_filter_coverage") or {}
+        if coverage.get("issue") == "UNSUPPORTED_ADDRESS_EXCLUSION":
+            verification = "地区排除条件未通过校验"
+        else:
+            verification = "接口受阻，未验证条件生效" if blocked else "仅记录已发送条件，不独立验证条件生效"
         parts.append(f"；高级筛选 filterexpression={';'.join(advanced_inputs)}（{verification}）")
+    sample = (core or {}).get("downstream_sample") or {}
+    if subject.get("sample_founded_periods"):
+        data_scope = "查询范围包括关键词下游产品目录和按省份、成立日期分组的下游企业样本。"
+    elif subject.get("sample_provinces"):
+        data_scope = "查询范围包括关键词下游产品目录和分省下游企业样本。"
+    else:
+        data_scope = "查询范围包括下游产品、下游企业明细和独立高级筛选企业清单。"
     return {
         "match_target": f"产品关键词“{subject.get('keywords')}”",
         "match_type": "".join(parts),
-        "data_scope": "查询范围（非实际获得范围）：下游产品、下游企业明细、高级筛选企业清单；实际获得范围以摘要和 source_status 为准",
+        "data_scope": data_scope + sample.get("note", ""),
         "products": ["下游产品", "下游企业", "高级筛选企业清单"],
-        "limit": "高级筛选是独立的全库企业筛选，不与关键词下游产品/企业结果求交集，也不能据此推断采购意向；清单最多返回 500 条，符合企业数量直接取自清单接口 total。",
+        "limit": (
+            "高级筛选的企业范围独立于关键词下游结果。报告最多收录 500 条高级筛选明细。"
+            + (" " + advanced_note if advanced_note else "")
+        ),
+        "advanced_filter_note": advanced_note,
     }
 
 
-def build_core_analysis(products: Any, enterprises: Any, filter_list: Any, subject: Mapping[str, Any]) -> Dict[str, Any]:
+def build_core_analysis(
+    products: Any,
+    enterprises: Any,
+    filter_list: Any,
+    subject: Mapping[str, Any],
+    *,
+    inspected_pool_total: Optional[int] = None,
+    extra_hygiene_notes: Optional[Sequence[Mapping[str, str]]] = None,
+) -> Dict[str, Any]:
     # 下游产品表
     product_rows = []
     for item in _first_list(products):
@@ -247,56 +302,64 @@ def build_core_analysis(products: Any, enterprises: Any, filter_list: Any, subje
             "下游产品": prod_text or "-",
         })
 
-    # 下游企业明细表
-    enterprise_rows = []
+    # 下游企业明细表（统一去重、结构化验厂/工厂型/资本/年限与关联理由解析）
+    clean_ents, hygiene = dedup_enterprises(_first_list(enterprises), dataset_label="下游候选企业")
+    sample_evidence = downstream_sample_evidence(enterprises, hygiene)
+    sample_provinces = subject.get("sample_provinces")
+    sample_founded_periods = subject.get("sample_founded_periods")
+    if extra_hygiene_notes:
+        hygiene["findings_and_actions"].extend(dict(n) for n in extra_hygiene_notes)
+        hygiene["anomaly_count"] += len(extra_hygiene_notes)
+
+    clean_ents.sort(
+        key=lambda e: (
+            0 if e["is_inspected"] else 1,
+            0 if e["is_factory"] else 1,
+            0 if e["has_reason"] else 1,
+            -(e["capital_wan"] or 0.0),
+            e["name"],
+        )
+    )
+    strat = _compute_stratification(clean_ents)
+    reason_hl = aggregate_reason_highlights(clean_ents)
+
+    enterprise_rows: List[Dict[str, Any]] = []
     recommend_rows: List[Dict[str, Any]] = []
-    factory_inspected = 0
-    factory_enterprise = 0
-    ent_total_with_flags = 0
     reg_capital_rmb_values: List[float] = []
-    for item in _first_list(enterprises):
-        if not isinstance(item, dict):
-            continue
-        # regCapitalRmb 的单位未在工具契约声明，不自行除以 10000 或纳入分桶。
-        reg_rmb = item.get("regCapitalRmb")
-        reg_text = ""
-        if isinstance(reg_rmb, (int, float)) and reg_rmb > 0:
-            reg_text = f"{reg_rmb:g}（公开记录原值，单位未声明）"
-        else:
-            reg = item.get("regCapital") if isinstance(item.get("regCapital"), dict) else {}
-            if reg:
-                reg_text = f"{reg.get('value', '')}{reg.get('coinType', '')}".strip() or _text(reg.get("origin"))
-        # 推荐理由：可能是 list[{headWord,tailWord,reason}] 或 dict
-        reason_field = item.get("factoryRecommendReason")
-        reason_list = reason_field if isinstance(reason_field, list) else ([reason_field] if isinstance(reason_field, dict) else [])
-        first_reason = ""
-        if reason_list and isinstance(reason_list[0], dict):
-            first_reason = _text(reason_list[0].get("reason"))
-        elif reason_list:
-            first_reason = _text(reason_list[0])
+    for e in clean_ents:
+        if isinstance(e.get("capital_wan"), (int, float)) and e["capital_wan"] > 0:
+            reg_capital_rmb_values.append(float(e["capital_wan"]))
         enterprise_rows.append({
-            "企业名称": _text(item.get("name")) or "-",
-            "主营产品": _join_tags(item.get("mainProducts")) or "-",
-            "城市": _text(item.get("city")) or "-",
-            "注册资本": reg_text or "-",
-            "成立时间": _text(item.get("foundTime")) or "-",
-            "推荐理由": first_reason or "-",
+            "企业名称": e["name"],
+            "主营产品": e["main_products"],
+            "省份": e["province"],
+            "城市": e["city"],
+            "地区": e["region"],
+            "详细地址": e["address_value"],
+            "注册资本": e["capital_display"],
+            "注册资本万元": e["capital_wan"],
+            "资本分档": e["capital_tier"],
+            "成立时间": e["found_time"],
+            "成立年限": e["age_years"],
+            "年限梯队": e["age_bracket"],
+            "工厂型企业": e["factory_label"],
+            "是否已验厂": e["inspection_label"],
+            "验厂类型": e["factory_inspection_raw"],
+            "命中下游产品": e["downstream_product"],
+            "推荐理由": e["recommend_reason"],
+            "跟进优先级": e["priority"],
         })
-        # 产品关联表（来源：factoryRecommendReason[].headWord/tailWord/reason）
-        for r in reason_list:
-            if isinstance(r, dict):
-                recommend_rows.append({
-                    "企业名称": _text(item.get("name")) or "-",
-                    "下游产品": _text(r.get("headWord")) or "-",
-                    "关键词": _text(r.get("tailWord")) or "-",
-                    "关联理由": _text(r.get("reason")) or "-",
-                })
-        # 验厂 / 工厂型资质统计
-        ent_total_with_flags += 1
-        if _text(item.get("factoryInspectionType")) == "已验厂":
-            factory_inspected += 1
-        if _text(item.get("isFactoryEnterprise")) == "是":
-            factory_enterprise += 1
+        for r in e.get("recommend_items") or []:
+            recommend_rows.append({
+                "企业名称": e["name"],
+                "下游产品": r.get("headWord") or "-",
+                "关键词": r.get("tailWord") or "-",
+                "关联理由": r.get("reason") or "-",
+            })
+
+    ent_total_with_flags = strat["total_sample"]
+    factory_inspected = strat["inspected_count"]
+    factory_enterprise = strat["factory_count"]
 
     # 高级筛选企业清单表
     filter_rows = []
@@ -306,7 +369,7 @@ def build_core_analysis(products: Any, enterprises: Any, filter_list: Any, subje
         reg = item.get("regCapital") if isinstance(item.get("regCapital"), dict) else {}
         reg_text = ""
         if reg:
-            reg_text = f"{reg.get('value', '')}{reg.get('coinType', '')}".strip() or _text(reg.get("origin"))
+            reg_text = _text(reg.get("origin")) or f"{reg.get('value', '')}{reg.get('coinType', '')}".strip()
         flags = []
         if item.get("isHighTechEnterprise"):
             flags.append("高新")
@@ -336,7 +399,7 @@ def build_core_analysis(products: Any, enterprises: Any, filter_list: Any, subje
     region_counts: Dict[str, int] = {}
     for r in enterprise_rows:
         c = r.get("城市")
-        if c and c != "-":
+        if c and c not in ("-", "未披露"):
             region_counts[c] = region_counts.get(c, 0) + 1
     region_dist_rows = [{"城市": k, "企业数": str(n)} for k, n in sorted(region_counts.items(), key=lambda kv: kv[1], reverse=True)]
 
@@ -345,13 +408,75 @@ def build_core_analysis(products: Any, enterprises: Any, filter_list: Any, subje
         "样本数": ent_total_with_flags,
         "已验厂数": factory_inspected,
         "工厂型企业数": factory_enterprise,
-        "已验厂占比": f"{factory_inspected / ent_total_with_flags * 100:.1f}%" if ent_total_with_flags else "-",
-        "工厂型企业占比": f"{factory_enterprise / ent_total_with_flags * 100:.1f}%" if ent_total_with_flags else "-",
+        "已验厂占比": f"约 {factory_inspected / ent_total_with_flags * 100:.1f}%" if ent_total_with_flags else "-",
+        "工厂型企业占比": f"约 {factory_enterprise / ent_total_with_flags * 100:.1f}%" if ent_total_with_flags else "-",
     } if ent_total_with_flags else {}
+    if inspected_pool_total is not None and sample_evidence["reliable_total"] and factory_stats:
+        factory_stats["全池已验厂数"] = inspected_pool_total
 
-    enterprise_total = _safe_total(enterprises)
-    if enterprise_total is None:
-        enterprise_total = len(enterprise_rows)
+    enterprise_note = downstream_sample_note(sample_evidence)
+    if sample_evidence["reliable_total"]:
+        enterprise_note = f"来源登记 {sample_evidence['upstream_display_total']:,} 条。{enterprise_note}"
+    if sample_provinces:
+        pagination = enterprises["_pagination"]
+        scope_description = "省份或成立日期" if sample_founded_periods else "省份"
+        summaries = []
+        for part in pagination["partitions"]:
+            total = part.get("upstream_display_total")
+            if part.get("at_display_limit"):
+                display = f"{DOWNSTREAM_DISPLAY_LIMIT:,} 条（展示上限）"
+            else:
+                display = f"{total:,} 条" if total is not None else "未披露"
+            suffix = {
+                "billing_unconfirmed": "计费状态待确认，停止后续采集。",
+                "error": "查询中断。",
+                "checkpoint_interrupted": "上次查询中断，已停止重复请求。",
+                "count_mismatch": "返回条数与来源披露量不一致。",
+                "truncated_page": "该组有一页返回被截断。",
+                "observation_day_changed": "查询跨日，停止后续采集。",
+                "duplicate_records": "发现重复企业标识，停止后续采集。",
+                "partial_overlap": f"剔除跨页重复的 {part['duplicate_rows']} 家企业，保留新增企业并停止该区间翻页。",
+                "missing_total": "来源未返回该组数量，停止后续采集。",
+                "total_changed": (
+                    f"分页期间来源披露量变为 {part['latest_total']:,} 条，已停止该组后续采集。"
+                    if isinstance(part.get("latest_total"), int) else "分页期间来源披露量发生变动。"
+                ),
+                "repeated_page": "发现重复页，已停止该组后续采集。",
+                "confirmed_empty": "已确认查无记录。",
+                "partition_scope_mismatch": f"部分返回记录的{scope_description}未通过校验。",
+            }.get(part["stop_reason"], "")
+            split_note = {
+                "split": "已将成立日期范围对半细分。",
+                "budget": "已预留其他分组所需页数，该组暂未细分。",
+                "depth_limit": "已达设定的细分层数。",
+                "single_day": "成立日期范围仅有一天。",
+                "unverified_page": "首屏未完整通过校验，暂未细分。",
+            }.get(part.get("split_status"), "")
+            summaries.append(
+                f"{part['label']}请求 {part['pages_fetched']} 页，取得 {part['rows_scanned']:,} 条，"
+                f"来源显示 {display}。{suffix}{split_note}"
+            )
+        outside = pagination["rows_out_of_scope"]
+        unattempted = pagination.get("unattempted_partitions", [])
+        provinces_label = "、".join(sample_provinces)
+        grouping = (
+            f"企业明细按{provinces_label}和指定成立日期分组采样。"
+            "样本按企业标识跨组去重，各组展示量分别保留。"
+            if sample_founded_periods
+            else f"企业明细按{provinces_label}分省采样。样本按企业标识跨省合并，各省展示量分别保留。"
+        )
+        enterprise_note = (
+            grouping + "下游产品目录仍按关键词检索。"
+            + ("先取各分组首屏，触及展示上限的分组在剩余页数内细分。" if pagination.get("split_depth_limit") else "")
+            + (f"在同一采集日内为通过校验且未触及展示上限的末层区间补采 {pagination['leaf_pages_succeeded']} 页。"
+               if pagination.get("leaf_pages_enabled") else "")
+            + "".join(summaries)
+            + (f"尚未采集{'、'.join(unattempted)}。" if unattempted else "")
+            + ((f"有 {outside:,} 条记录的省份、成立日期或企业标识未通过对应分组校验。"
+                if pagination.get("leaf_pages_enabled") else
+                f"剔除{scope_description}不在对应抽样范围或未披露的记录 {outside:,} 条。") if outside else "")
+            + enterprise_note
+        )
     sections = [
         {"key": "product_records", "title": "下游产品", "kind": "table",
          "note": f"按产品关键词“{subject.get('keywords')}”检索，共 {_safe_total(products) or len(product_rows)} 个行业/记录",
@@ -361,22 +486,39 @@ def build_core_analysis(products: Any, enterprises: Any, filter_list: Any, subje
          "chart": {"name": "下游行业", "value": "记录数", "orient": "v"},
          "columns": [("下游行业", "下游行业"), ("记录数", "记录数")]},
         {"key": "enterprise_records", "title": "下游企业明细", "kind": "table",
-         "note": f"公开记录命中 {enterprise_total} 家，本次归纳 {len(enterprise_rows)} 家",
-         "columns": [("企业名称", "企业名称"), ("主营产品", "主营产品"), ("城市", "城市"), ("注册资本", "注册资本"), ("成立时间", "成立时间"), ("推荐理由", "推荐理由")]},
+         "note": enterprise_note,
+         "columns": [("企业名称", "企业名称"), ("主营产品", "主营产品"), ("地区", "地区"), ("注册资本", "注册资本"), ("成立时间", "成立时间"), ("工厂型企业", "工厂型企业"), ("是否已验厂", "是否已验厂"), ("推荐理由", "推荐理由")]},
         {"key": "product_relation", "title": "产品关联", "kind": "table",
-         "note": "下游产品(headWord)→关键词(tailWord)→关联理由（来源：factoryRecommendReason）",
+         "note": "下游产品(headWord)→关键词(tailWord)→关联理由",
          "columns": [("企业名称", "企业名称"), ("下游产品", "下游产品"), ("关键词", "关键词"), ("关联理由", "关联理由")]},
-        {"key": "factory_qualification", "title": "下游候选平台字段", "kind": "kv",
-         "note": "已验厂(factoryInspectionType)与工厂型企业(isFactoryEnterprise)仅为平台返回字段的归纳样本比例；对象是下游候选，不用于认定资质、采购适配或合作风险"},
+        {"key": "factory_qualification", "title": "下游候选制造与验厂属性", "kind": "kv",
+         "note": "已验厂与工厂型企业为公开平台字段在当前样本中的统计比例"},
         {"key": "region_dist", "title": "下游企业地域分布", "kind": "bar",
-         "note": "按城市聚合归纳的下游企业样本数；不据此认定产业集群或采购需求",
+         "note": "按城市聚合当前下游企业样本数",
          "chart": {"name": "城市", "value": "企业数", "orient": "h"},
          "columns": [("城市", "城市"), ("企业数", "企业数")]},
     ]
-    advanced_requested = bool(subject.get("advanced_filter_address") or subject.get("advanced_enterprise_type"))
+    advanced_requested = bool(
+        subject.get("advanced_filter_address")
+        or subject.get("advanced_enterprise_type")
+        or subject.get("advanced_oper_status")
+        or subject.get("advanced_name")
+        or subject.get("advanced_industries")
+    )
+    advanced_coverage: Dict[str, Any] = {}
     if advanced_requested:
+        if _is_api_error(filter_list):
+            if isinstance(filter_list, dict) and filter_list.get("code") == "UNSUPPORTED_ADDRESS_EXCLUSION":
+                advanced_coverage["issue"] = "UNSUPPORTED_ADDRESS_EXCLUSION"
+        elif isinstance(filter_list, dict) and isinstance(filter_list.get("resultList"), list):
+            advanced_coverage = {
+                "sample_rows": len(filter_list["resultList"]),
+                "total": _safe_total(filter_list),
+            }
+            if any(marker in str(subject.get("advanced_filter_address") or "") for marker in ("!", "！")):
+                advanced_coverage["province_exclusions"] = True
         sections.append({"key": "filter_records", "title": "独立高级筛选企业清单", "kind": "table",
-                         "note": "独立全库企业筛选（地区 / 企业类型），不是下游候选企业交集；清单最多 500 家",
+                         "note": "独立全库企业筛选，不是下游候选企业交集；清单最多 500 家",
                          "columns": [("企业名称", "企业名称"), ("法定代表人", "法定代表人"), ("注册资本", "注册资本"), ("成立时间", "成立时间"), ("企业标签", "企业标签")]})
 
     return {
@@ -384,11 +526,17 @@ def build_core_analysis(products: Any, enterprises: Any, filter_list: Any, subje
         "product_records": product_rows,
         "industry_dist": industry_dist_rows,
         "enterprise_records": enterprise_rows,
+        **({"downstream_sample": {**sample_evidence, "note": enterprise_note}}
+           if isinstance(enterprises, dict) and "_pagination" in enterprises else {}),
         "product_relation": recommend_rows,
         "factory_qualification": factory_stats,
+        "stratification": strat,
+        "reason_highlights": reason_hl,
         "region_dist": region_dist_rows,
         "filter_records": filter_rows,
+        "advanced_filter_coverage": advanced_coverage,
         "reg_capital_rmb": reg_capital_rmb_values,
+        "_data_hygiene": hygiene,
         "source_status": {
             "downstream_products": _payload_status(products),
             "downstream_enterprises": _payload_status(enterprises),
@@ -568,12 +716,16 @@ def build_abstract(subject: Mapping[str, Any], core: Mapping[str, Any], metrics:
             available.append("下游企业明细")
     advanced_list_status = statuses.get("advanced_filter_list")
     if advanced_list_status == "success":
-        available.append("独立高级筛选企业清单及总量")
+        coverage = core.get("advanced_filter_coverage") or {}
+        available.append("独立高级筛选企业清单及总量" if coverage.get("total") is not None else "独立高级筛选企业样本")
     available_text = "、".join(available) if available else "未获得有效业务数据"
     parts = [f"本报告以产品关键词“{kw}”为检索对象，按实际成功返回呈现：{available_text}。"]
-    if advanced_list_status == "error":
+    advanced_note = _advanced_filter_note(core)
+    if advanced_note:
+        parts.append(advanced_note)
+    if advanced_list_status == "error" and not advanced_note:
         if statuses.get("downstream_products") == "success" and statuses.get("downstream_enterprises") == "success":
-            parts.append("高级筛选清单接口受阻，未获得高级筛选企业清单（数量一并缺失，取自清单 total）；下游产品与企业数据仍可用。")
+            parts.append("高级筛选清单接口受阻，清单和总量暂缺。下游产品与企业数据仍可用。")
         else:
             parts.append("高级筛选清单接口受阻，未获得高级筛选企业清单。")
     if metrics:
@@ -594,7 +746,7 @@ def build_dry_run_payload(keywords: str, filters: Mapping[str, Any]) -> Dict[str
         sample = {}
     sample = sample if isinstance(sample, dict) else {}
     subject = sample.get("subject") or build_subject(keywords, filters)
-    subject = {**subject, "keywords": keywords, **{k: v for k, v in filters.items() if v}}
+    subject = {**subject, "keywords": keywords, "matchKeyword": keywords, **{k: v for k, v in filters.items() if v}}
     core = sample.get("core_analysis") or {}
     metrics = sample.get("metrics") or []
     return _assemble(subject, core, metrics, dry_run=True)
@@ -631,6 +783,7 @@ def _assemble(subject: Mapping[str, Any], core: Mapping[str, Any], metrics: Sequ
         import sys
         print("⚠️ 质量门禁警告: 所有核心分析维度均无数据", file=sys.stderr)
     title = f"“{subject.get('keywords') or '目标产品'}” 供应链潜客推荐报告"
+    hygiene = ca.pop("_data_hygiene", None) if isinstance(ca, dict) else None
     report = {
         "report_type": REPORT_TYPE,
         "title": title,
@@ -641,11 +794,12 @@ def _assemble(subject: Mapping[str, Any], core: Mapping[str, Any], metrics: Sequ
         "executive_summary": [item["interpretation"] for item in insights][:5] or [abstract[:120]],
         "metrics": list(metrics),
         "caliber": build_caliber(subject, core),
-        "core_analysis": dict(core),
+        "core_analysis": dict(ca),
         "representative_records": records,
         "insights": insights,
         "data_source": {
             "mcp_server": "supply-mcp-server",
+            "scenario_mode": "standard",
             "products": [
                 {"name": "下游产品", "product_id": "68c02b268cc760ff46ee93c3"},
                 {"name": "下游企业", "product_id": "68c02fb58cc760ff46ee948e"},
@@ -655,6 +809,7 @@ def _assemble(subject: Mapping[str, Any], core: Mapping[str, Any], metrics: Sequ
             "dry_run": dry_run,
             "source_status": core.get("source_status", {}),
             "quality_report": quality_report,
+            **({"data_hygiene": hygiene} if isinstance(hygiene, dict) else {}),
         },
     }
     return synthesize_supply_conclusions(apply_content_review(report))
@@ -668,6 +823,8 @@ def _enterprise_filters(filters: Mapping[str, Any]) -> Dict[str, Any]:
         args["address"] = filters["address"]
     if filters.get("is_foreign_trade"):
         args["isForeignTrade"] = filters["is_foreign_trade"]
+    if filters.get("factory_inspection_type"):
+        args["factoryInspectionType"] = filters["factory_inspection_type"]
     if filters.get("is_high_tech"):
         args["isHighTechEnterprise"] = filters["is_high_tech"]
     if filters.get("is_top_enterprise"):
@@ -685,46 +842,331 @@ def _advanced_filter_args(filters: Mapping[str, Any]) -> Dict[str, Any]:
         args["address"] = filters["advanced_address"]
     if filters.get("enterprise_type"):
         args["enterpriseType"] = filters["enterprise_type"]
-    # Do not copy downstream regCapitalMin/Max (documented as 万人民币) into
-    # advanced regCapitalRmbGte/Lte: that tool's unit is not declared.
+    if filters.get("oper_status"):
+        args["operStatus"] = filters["oper_status"]
+    if filters.get("advanced_name"):
+        args["name"] = filters["advanced_name"]
+    if filters.get("advanced_industries"):
+        args["industries"] = filters["advanced_industries"]
     return args
 
 
-@paid_call_scope
-def build_payload(keywords: str, filters: Mapping[str, Any], page_size: int, max_pages: int = 1) -> Dict[str, Any]:
+def _collect_advanced_filter_sample(
+    arguments: Dict[str, Any], *, axis: str, max_pages: int,
+) -> Dict[str, Any]:
+    scopes: List[Partition]
+    if axis == "region":
+        paths = sorted({tuple(parts) for parts in arguments.get("address", [])})
+        if len(paths) < 2 or any(value.startswith("!") for path in paths for value in path):
+            raise ValueError("地区分组需要至少两条正向地区路径")
+        if any(len(path) < len(other) and other[:len(path)] == path for path in paths for other in paths):
+            raise ValueError("地区分组不能同时采用父级地区和其子级地区")
+        scopes = [(" / ".join(path), {"address": [list(path)]}) for path in paths]
+    elif axis == "industry":
+        industries = list(dict.fromkeys(
+            part.strip() for part in re.split(r"[,，]", str(arguments.get("industries") or "")) if part.strip()
+        ))
+        if len(industries) < 2 or any(part.startswith(("!", "！")) for part in industries):
+            raise ValueError("行业分组需要至少两个正向行业")
+        scopes = [(part, {"industries": part}) for part in industries]
+    else:
+        raise ValueError("高级筛选分组方式无效")
+    return collect_partitioned_pages(
+        _safe_call, T_FILTER_LIST, arguments, scopes, max_pages=max_pages,
+        get_rows=_first_list, get_total=_safe_total, is_error=_is_api_error,
+        collection_mode=f"stratified_{axis}", disjoint=False,
+        identity=lambda row: row.get("nameId") or row.get("_id") or None,
+    )
+
+
+def _sample_provinces(filters: Mapping[str, Any], max_pages: int) -> List[str]:
+    value = filters.get("sample_provinces")
+    if value is None:
+        return []
+    if filters.get("address") or _advanced_filter_args(filters) or filters.get("advanced_sample_by"):
+        raise ValueError("分省采样不能同时使用固定地区或独立高级筛选")
+    provinces = [downstream_province(token) for token in re.split(r"[,，]", str(value))]
+    if len(provinces) < 2 or not all(provinces):
+        raise ValueError("分省采样须指定至少两个有效的省级行政区，用逗号分隔")
+    if len(provinces) != len(set(provinces)):
+        raise ValueError("分省采样地区不能重复")
+    if len(provinces) > max_pages:
+        raise ValueError("分省采样页数预算须至少为每省一页")
+    return provinces
+
+
+def _sample_founded_periods(
+    value: Any, provinces: Sequence[str], max_pages: int,
+) -> List[tuple[str, str]]:
+    if value is None:
+        return []
+    if not provinces:
+        raise ValueError("成立日期分组采样须同时指定采样省份")
+    periods: List[tuple[str, str]] = []
+    for token in re.split(r"[,，]", str(value)):
+        start, separator, end = token.strip().partition(":")
+        try:
+            valid = (separator and dt.date.fromisoformat(start).isoformat() == start
+                     and dt.date.fromisoformat(end).isoformat() == end)
+        except ValueError:
+            valid = False
+        if not valid or start > end:
+            raise ValueError("请按 YYYY-MM-DD:YYYY-MM-DD 指定起止有序的成立日期区间")
+        periods.append((start, end))
+    if len(periods) < 2:
+        raise ValueError("成立日期分组采样须指定至少两个区间")
+    periods.sort()
+    if any(right_start <= left_end for (_, left_end), (right_start, _) in zip(periods, periods[1:])):
+        raise ValueError("成立日期区间不能重叠（含首尾边界）")
+    if len(provinces) * len(periods) > max_pages:
+        raise ValueError("分页预算须至少为每个省份和成立日期组合分配一页")
+    return periods
+
+
+def _downstream_in_scope(row: Any, scope: Mapping[str, Any]) -> bool:
+    if not isinstance(row, Mapping) or downstream_province(row.get("province")) != scope["address"]:
+        return False
+    if "foundTimeStart" not in scope:
+        return True
+    raw = row.get("foundTime")
+    if not isinstance(raw, str):
+        return False
+    value = raw.strip()
+    if len(value) > 10 and value[10] not in (" ", "T"):
+        return False
+    try:
+        established = dt.datetime.fromisoformat(value).date().isoformat()
+    except ValueError:
+        return False
+    return value.startswith(established) and scope["foundTimeStart"] <= established <= scope["foundTimeEnd"]
+
+
+def _founded_partition(province: str, start: str, end: str) -> Partition:
+    return (
+        f"{province}（{start} 至 {end}）",
+        {"address": province, "foundTimeStart": start, "foundTimeEnd": end},
+    )
+
+
+def _refine_founded_partitions(
+    max_depth: int,
+) -> Callable[[Dict[str, Any], Dict[str, Any]], List[Partition]]:
+    parents: Dict[str, tuple[Optional[str], int]] = {}
+
+    def refine(detail: Dict[str, Any], scope: Dict[str, Any]) -> List[Partition]:
+        label = detail["label"]
+        parent, depth = parents.get(label, (None, 0))
+        detail.update(parent_label=parent, split_depth=depth)
+        if not detail["at_display_limit"]:
+            return []
+        if (detail["rows_in_scope"] != detail["page_size"] or detail["rows_out_of_scope"] or detail["invalid_rows"]
+                or detail["stop_reason"] not in {"max_pages", "capped_total"} or detail["result_truncated"]):
+            detail["split_status"] = "unverified_page"
+            return []
+        if depth >= max_depth:
+            detail["split_status"] = "depth_limit"
+            return []
+        start = dt.date.fromisoformat(scope["foundTimeStart"])
+        end = dt.date.fromisoformat(scope["foundTimeEnd"])
+        if start == end:
+            detail["split_status"] = "single_day"
+            return []
+        middle = start + (end - start) // 2
+        province = scope["address"]
+        children = [
+            _founded_partition(province, start.isoformat(), middle.isoformat()),
+            _founded_partition(province, (middle + dt.timedelta(days=1)).isoformat(), end.isoformat()),
+        ]
+        for child_label, _ in children:
+            parents[child_label] = (label, depth + 1)
+        return children
+
+    return refine
+
+
+def _collect_downstream_by_province(
+    arguments: Dict[str, Any], provinces: Sequence[str], max_pages: int,
+    *, founded_periods: Sequence[tuple[str, str]] = (), split_depth: int = 0, leaf_pages: bool = False,
+    observation_day: str | None = None,
+) -> Dict[str, Any]:
+    heads = {}
+    day = observation_day or (page_checkpoint._observation_day() if leaf_pages else None)
+
+    def same_day() -> bool:
+        return day == page_checkpoint._observation_day()
+
+    def guarded_call(tool: str, args: Dict[str, Any]) -> Any:
+        if not same_day():
+            return {"_error": "采集日期已变化"}
+        payload = _safe_call(tool, args)
+        return payload if same_day() or billing_unconfirmed(payload) else {"_error": "采集日期已变化"}
+
+    def in_scope(row: Any, scope: Mapping[str, Any]) -> bool:
+        if not _downstream_in_scope(row, scope):
+            return False
+        if not leaf_pages:
+            return True
+        name = row.get("name")
+        return enterprise_key(row) is not None and isinstance(name, str) and name.strip() not in ("", "-")
+
+    def annotate(result: Dict[str, Any], scope: Dict[str, Any]) -> None:
+        info = result["_pagination"]
+        if founded_periods:
+            info["filters"] = scope
+        if split_depth:
+            metadata = result.get("meta")
+            info["result_truncated"] = isinstance(metadata, Mapping) and metadata.get("truncated") is True
+            if info["rows_fetched"] > info["page_size"]:
+                info["stop_reason"] = "count_mismatch"
+            if info["result_truncated"] or info["stop_reason"] in {"count_mismatch", "total_changed"}:
+                result["resultList"] = []
+                info.update(rows_scanned=0, rows_accepted=0, source_exhausted=False)
+        rows_in_scope = [record for record in _first_list(result) if in_scope(record, scope)]
+        if leaf_pages:
+            label, _ = _founded_partition(scope["address"], scope["foundTimeStart"], scope["foundTimeEnd"])
+            heads[label] = rows_in_scope
+            # A partly returned head cannot serve as a known first-page prefix.
+            total = info["upstream_total"]
+            if total is not None and total < DOWNSTREAM_DISPLAY_LIMIT and not info["result_truncated"] and (
+                info["stop_reason"] in {"max_pages", "total_exhausted", "empty_page"}
+                and len(_first_list(result)) != min(total, info["page_size"])
+            ):
+                result["resultList"] = []
+                info.update(stop_reason="count_mismatch", rows_scanned=0, rows_accepted=0, source_exhausted=False)
+        _, hygiene = dedup_enterprises(rows_in_scope)
+        downstream_sample_evidence(result, hygiene)
+        if info.get("result_truncated"):
+            info.update(stop_reason="truncated_page", total_is_reliable=False, remaining_rows=None,
+                        remaining_pages=None, unfetched_rows=None)
+
+    scopes = (
+        [_founded_partition(province, start, end) for province in provinces for start, end in founded_periods]
+        if founded_periods else [(province, {"address": province}) for province in provinces]
+    )
+    mode = "stratified_province_founded" if founded_periods else "stratified_province"
+    result = collect_partitioned_pages(
+        guarded_call if leaf_pages else _safe_call, T_ENTERPRISES, arguments, scopes,
+        max_pages=max_pages, get_rows=_first_list, get_total=_safe_total, is_error=_is_api_error,
+        collection_mode="adaptive_province_founded" if split_depth else mode, disjoint=False,
+        identity=lambda row: None, prepare_result=annotate,
+        in_scope=in_scope,
+        refine=_refine_founded_partitions(split_depth) if split_depth else None,
+        same_day=same_day if leaf_pages else None,
+    )
+    if founded_periods:
+        for part in result["_pagination"]["partitions"]:
+            if not part["total_is_reliable"]:
+                part.update(upstream_total=None, total_pages=None)
+    if split_depth:
+        result["_pagination"]["split_depth_limit"] = split_depth
+    if leaf_pages:
+        extend_founded_leaves(
+            result, heads, _safe_call, T_ENTERPRISES, arguments, get_rows=_first_list, get_total=_safe_total,
+            is_error=_is_api_error, in_scope=in_scope, same_day=same_day, display_limit=DOWNSTREAM_DISPLAY_LIMIT,
+        )
+    return result
+
+
+def _downstream_sampling_options(filters: Mapping[str, Any], max_pages: int):
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
         raise ValueError("max_pages 必须为正整数")
+    provinces = _sample_provinces(filters, max_pages)
+    founded_periods = _sample_founded_periods(filters.get("sample_founded_periods"), provinces, max_pages)
+    split_depth = filters.get("sample_founded_split_depth")
+    if split_depth is not None and (not founded_periods or type(split_depth) is not int or not 1 <= split_depth <= 4):
+        raise ValueError("成立日期细分须指定日期区间，细分层数须为 1 至 4")
+    leaf_pages = filters.get("sample_founded_leaf_pages", False)
+    if type(leaf_pages) is not bool or (leaf_pages and not split_depth):
+        raise ValueError("补采成立日期末层区间须启用成立日期细分")
+    return provinces, founded_periods, split_depth or 0, leaf_pages
+
+
+@paid_call_scope
+def build_payload(keywords: str, filters: Mapping[str, Any], page_size: int, max_pages: int = 6) -> Dict[str, Any]:
+    provinces, founded_periods, split_depth, leaf_pages = _downstream_sampling_options(filters, max_pages)
+    ps = min(max(int(page_size), 1), MAX_DOWNSTREAM_PAGE_SIZE)
+    adv_args = _advanced_filter_args(filters)
+    axis = filters.get("advanced_sample_by")
+    filter_list: Any = {}
+    if axis:
+        filter_list = _collect_advanced_filter_sample(
+            normalize_advanced_filter_args({**adv_args, "pageSize": 10}),
+            axis=axis, max_pages=min(max_pages, 50),
+        )
+
     # 1. 下游产品
     products = _safe_call(T_PRODUCTS, {"keywords": keywords})
 
-    # 2. 下游企业（带过滤）
-    ent_args: Dict[str, Any] = {"keywords": keywords, "pageSize": page_size}
+    # 2. 下游企业（带过滤，多页采集并由 build_core_analysis 去重）
+    ent_args: Dict[str, Any] = {"keywords": keywords, "pageSize": ps}
     ent_args.update(_enterprise_filters(filters))
-    enterprises = collect_detail_pages(
-        _safe_call, T_ENTERPRISES, ent_args,
-        get_rows=_first_list, get_total=_safe_total, is_error=_is_api_error,
-        max_pages=max_pages,
-    )
-
-    # 3. 高级筛选（仅在提供高级筛选条件时调用）
-    # advanced_filter_get_enterprise_count 与 list 参数完全一致且 list 已返回同一 total：
-    # 不单独购买数量接口，企业数量直接取自清单接口 total（清单失败时数量一并缺失，不做额外兜底）。
-    filter_list: Any = {}
-    adv_args = _advanced_filter_args(filters)
-    if adv_args:
-        list_args = {**adv_args, "pageSize": 10}
-        filter_list = collect_detail_pages(
-            _safe_call, T_FILTER_LIST, list_args,
+    if provinces:
+        enterprises = _collect_downstream_by_province(
+            ent_args, provinces, max_pages, founded_periods=founded_periods, split_depth=split_depth, leaf_pages=leaf_pages,
+        )
+    else:
+        enterprises = collect_detail_pages(
+            _safe_call, T_ENTERPRISES, ent_args,
             get_rows=_first_list, get_total=_safe_total, is_error=_is_api_error,
-            max_pages=min(max_pages, 50),
+            max_pages=max_pages,
         )
 
-    subject = build_subject(keywords, filters)
-    core = build_core_analysis(products, enterprises, filter_list, subject)
+    # 2b. 全池已验厂企业计数（轻量 1 条探测，用于计算验厂密度基准）
+    inspected_pool_total: Optional[int] = None
+    if not provinces and not filters.get("factory_inspection_type"):
+        fi_args = {**ent_args, "factoryInspectionType": "是", "pageSize": 1, "pageIndex": 1}
+        fi_res = _safe_call(T_ENTERPRISES, fi_args)
+        if not downstream_count_capped(fi_res):
+            inspected_pool_total = _int(_safe_total(fi_res))
+            if inspected_pool_total is not None and inspected_pool_total >= DOWNSTREAM_DISPLAY_LIMIT:
+                inspected_pool_total = None
+
+    # 3. 高级筛选（同一筛选条件贯穿首查和分页）
+    extra_notes: List[Dict[str, str]] = []
+    if adv_args and not axis:
+        first_adv, adv_note = call_advanced_filter_safe(
+            T_FILTER_LIST, {**adv_args, "pageSize": 10, "pageIndex": 1}
+        )
+        if adv_note:
+            extra_notes.append(adv_note)
+        if not _is_api_error(first_adv):
+            norm_list_args = normalize_advanced_filter_args({**adv_args, "pageSize": 10})
+            filter_list = collect_detail_pages(
+                _safe_call, T_FILTER_LIST, norm_list_args,
+                get_rows=_first_list, get_total=_safe_total, is_error=_is_api_error,
+                max_pages=min(max_pages, 50),
+            )
+        else:
+            filter_list = first_adv
+
+    subject = build_subject(keywords, {
+        **filters,
+        "sample_provinces": provinces,
+        "sample_founded_periods": [{"start": start, "end": end} for start, end in founded_periods],
+    })
+    core = build_core_analysis(
+        products,
+        enterprises,
+        filter_list,
+        subject,
+        inspected_pool_total=inspected_pool_total,
+        extra_hygiene_notes=extra_notes,
+    )
     metrics = build_metrics(products, enterprises, filter_list)
     _derive_core_metrics(metrics, core if isinstance(core, dict) else {})
     report = _assemble(subject, core, metrics, dry_run=False)
-    report = attach_pagination(report, {"下游企业": enterprises, "高级筛选企业清单": filter_list})
+    if axis:
+        labels = "、".join(part["label"] for part in filter_list["_pagination"]["partitions"])
+        report["caliber"]["data_scope"] += (
+            f"高级筛选按{'地区' if axis == 'region' else '行业'}分组采集样本（{labels}）。"
+            "跨组同时命中的企业按标识合并，各组返回总量分别保留。"
+        )
+    pag: Dict[str, Any] = {}
+    for label, src in (("下游企业", enterprises), ("高级筛选企业清单", filter_list)):
+        if isinstance(src, dict) and isinstance(src.get("_pagination"), dict):
+            pag[label] = src["_pagination"]
+    if pag:
+        report.setdefault("data_source", {})["pagination"] = pag
     return synthesize_supply_conclusions(report)
 
 
@@ -765,16 +1207,28 @@ def main() -> None:
     parser.add_argument("--keywords", required=True, help="产品关键词，多个产品名用英文逗号分隔（如 钢材,铝材）")
     parser.add_argument("--main-products", default=None, help="下游企业主营产品过滤（多个用英文逗号分隔）")
     parser.add_argument("--address", default=None, help="下游企业地区过滤，如 广东省,深圳市（或 广东省）")
+    parser.add_argument("--sample-provinces", help="下游企业按至少两个省级地区采样，共用分页预算")
+    parser.add_argument("--sample-founded-periods", help="配合分省采样，指定不重叠的成立日期区间（起日:止日，逗号分隔）")
+    parser.add_argument("--sample-founded-split-depth", type=int, choices=range(1, 5),
+                        help="按首屏探查触及上限的成立日期区间并对半细分，最多 4 层")
+    parser.add_argument("--sample-founded-leaf-pages", action="store_true",
+                        help="在同一采集日和分页额度内补采通过校验的末层区间后续页")
     parser.add_argument("--is-foreign-trade", default=None, choices=["是", "否"], help="是否外贸企业")
+    parser.add_argument("--factory-inspection-type", default=None, choices=["是", "否"], help="是否验厂企业（下游企业过滤）")
     parser.add_argument("--is-high-tech", default=None, choices=["是", "否"], help="是否高新技术企业（下游企业过滤）")
     parser.add_argument("--is-top-enterprise", default=None, choices=["是", "否"], help="是否500强企业（下游企业过滤）")
     parser.add_argument("--reg-capital-min", type=int, default=None, help="注册资本最小值（万人民币）")
     parser.add_argument("--reg-capital-max", type=int, default=None, help="注册资本最大值（万人民币）")
-    parser.add_argument("--advanced-address", default=None, help="高级筛选地区，支持 ! 前缀表示非，如 !北京,!广州市")
+    parser.add_argument("--advanced-address", default=None, help="高级筛选地区，如 广东省,深圳市;江苏省,南京市。! 前缀仅用于排除省级行政区")
     parser.add_argument("--enterprise-type", default=None, help="高级筛选企业类型，如 个体户,!国有")
-    parser.add_argument("--page-size", type=int, default=50, help="下游企业检索分页大小（最多 100）")
-    parser.add_argument("--max-pages", type=int, default=1, help="下游企业/高级筛选清单最多付费翻页数（默认 1；高级筛选接口页数上限 50；仅在明确需要更多结论/证据时增大）")
-    parser.add_argument("--dry-run", action="store_true", help="不调用真实 MCP，使用样例数据组装报告骨架")
+    parser.add_argument("--oper-status", default=None, help="高级筛选经营状态（自动兼容 存续→营业）")
+    parser.add_argument("--advanced-name", default=None, help="高级筛选企业名称关键词")
+    parser.add_argument("--advanced-industries", default=None, help="高级筛选行业关键词")
+    parser.add_argument("--advanced-sample-by", choices=["region", "industry"],
+                        help="在已选地区或行业内分组抽样，每组至少分配一页，合计不超过 --max-pages")
+    parser.add_argument("--page-size", type=int, default=50, help="下游企业检索分页大小（最多 50）")
+    parser.add_argument("--max-pages", type=int, default=6, help="下游企业/高级筛选清单最多翻页数（默认 6）")
+    parser.add_argument("--dry-run", action="store_true", help="不调用真实接口，使用样例数据组装报告骨架")
     parser.add_argument("--output", help="输出 JSON 路径；省略则打印到 stdout")
     parser.add_argument("--report-output", help="同时输出 HTML 报告（.html）与 Markdown 报告（.md）")
     parser.add_argument("--pdf-output", help="额外输出 PDF 报告（.pdf）；需要 Playwright + Chromium")
@@ -783,13 +1237,22 @@ def main() -> None:
     filters = {
         "main_products": args.main_products,
         "address": args.address,
+        "sample_provinces": args.sample_provinces,
+        "sample_founded_periods": args.sample_founded_periods,
+        "sample_founded_split_depth": args.sample_founded_split_depth,
+        "sample_founded_leaf_pages": args.sample_founded_leaf_pages,
         "is_foreign_trade": args.is_foreign_trade,
+        "factory_inspection_type": args.factory_inspection_type,
         "is_high_tech": args.is_high_tech,
         "is_top_enterprise": args.is_top_enterprise,
         "reg_capital_min": args.reg_capital_min,
         "reg_capital_max": args.reg_capital_max,
         "advanced_address": args.advanced_address,
         "enterprise_type": args.enterprise_type,
+        "oper_status": args.oper_status,
+        "advanced_name": args.advanced_name,
+        "advanced_industries": args.advanced_industries,
+        "advanced_sample_by": args.advanced_sample_by,
     }
 
     if not args.dry_run:
@@ -797,9 +1260,14 @@ def main() -> None:
             die("--max-pages 必须为正整数")
 
     if args.dry_run:
+        if any(flag is not None for flag in (args.sample_provinces, args.sample_founded_periods, args.sample_founded_split_depth)) or args.sample_founded_leaf_pages:
+            parser.error("静态样例不支持分组采样，请移除分组参数后使用 --dry-run 查看样例")
         payload = build_dry_run_payload(args.keywords, filters)
     else:
-        payload = build_payload(args.keywords, filters, args.page_size, args.max_pages)
+        try:
+            payload = build_payload(args.keywords, filters, args.page_size, args.max_pages)
+        except ValueError as exc:
+            parser.error(str(exc))
 
     payload = prepare_draft(payload)
 
