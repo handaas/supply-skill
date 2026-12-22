@@ -21,15 +21,32 @@
 
 输入具体材料、元器件或中间品名称效果最好（如“伺服电机”“碳化硅”“工业传感器”）；如果需要聚焦特定地区、外贸属性或已验厂工厂，直接在一句话里加上条件即可。
 
-## 🧭 5 个方向，按业务问题选用
+## 🧭 使用场景：怎么提问，能得到什么
 
-| 您想知道 | 可以查看 | 适合用在 |
-| --- | --- | --- |
-| 🌳 我的材料能卖到哪些下游行业？ | 下游行业分组、配套产品目录与行业集中度 | 寻找跨行业增量应用与产品定位 |
-| 🏭 哪些企业是真正能下单的工厂？ | 工厂型制造属性、主营产品与工艺应用关联理由 | B2B 销售建库与精准送样排期 |
-| ✅ 哪些买家已经通过第三方验厂？ | 已验厂企业密度、注册资本梯队与成立年限分层 | 优先切入管理规范的大中型客户 |
-| 🚢 外贸型下游买家集中在哪里？ | 外贸下游池规模、占常规总池比例与核心出口产业带 | 外贸配套拓客与展会地推规划 |
-| ⚖️ 两种材料能不能共用一套销售团队？ | 下游行业重合度、省域产业带重合与跨材料重合买家数 | 多产品线销售分队与区域布点决策 |
+从您供应的材料、零部件或中间品出发，不需要先有买家名单。想缩小范围，可加上地区、出口业务或第三方验厂要求。
+
+复制最接近的问法，换成您的信息即可。点击文件名查看成品，或浏览[全部示例](examples/README.md)。
+
+### 手上有一种材料，可以卖给哪些行业的工厂？
+
+> 我们做芯片封装材料。请从下游产品找可能用到它的制造企业，按行业和城市整理，说明每家企业的产品或工艺为什么相关。
+
+**您会得到**：下游应用和配套产品清单、重点城市与候选企业跟进表。可先按工艺匹配程度筛选，再向工厂确认是否采购。  
+**交付文件**：[HTML 交互看板](examples/supply_chip_materials/产业链下游拓客雷达看板_芯片封装材料.html) · [Word 专报](examples/supply_chip_materials/产业链下游拓客分析专报_芯片封装材料.docx) · [Excel 台账](examples/supply_chip_materials/产业链下游拓客台账_芯片封装材料.xlsx) · [JSON 数据](examples/supply_chip_materials/data.json) ｜ [单材料产业链下游拓客 · 示例说明](examples/supply_chip_materials/README.md)
+
+### 开发出口型客户，哪些生产企业有第三方验厂记录？
+
+> 请帮我找碳化硅下游有外贸业务的企业，按省市看产业带，分开标出工厂型企业和有第三方验厂记录的企业。
+
+**您会得到**：出口型下游企业的区域分布、生产属性和验厂情况，便于选择重点产业带，再核对验厂日期与适用产品。  
+**交付文件**：[HTML 交互看板](examples/supply_sic_export_buyers/外贸下游买家与验厂分层看板_碳化硅.html) · [Word 专报](examples/supply_sic_export_buyers/外贸下游买家与验厂分层专报_碳化硅.docx) · [JSON 数据](examples/supply_sic_export_buyers/data.json) ｜ [外贸下游买家与验厂分层挖掘 · 示例说明](examples/supply_sic_export_buyers/README.md)
+
+### 两条产品线能否共用客户名单或销售团队？
+
+> 我们同时做碳化硅和氮化镓。请比较两种材料的下游行业、出口企业和已验厂工厂，分清哪些只是分布在相同省份，哪些确实是同一家候选买家。
+
+**您会得到**：共同应用行业、重叠地区和重合企业清单。可据此判断是共用区域销售团队，还是可以向同一客户介绍两类产品。  
+**交付文件**：[HTML 交互看板](examples/supply_compare_materials/多材料下游生态对比看板_碳化硅_氮化镓.html) · [Word 专报](examples/supply_compare_materials/多材料下游应用生态对比专报_碳化硅_氮化镓.docx) · [JSON 数据](examples/supply_compare_materials/data.json) ｜ [多材料下游应用生态横向对比 · 示例说明](examples/supply_compare_materials/README.md)
 
 ## 🔬 示例解读｜同属第三代半导体，下游客户重合吗？
 
@@ -75,22 +92,6 @@
 | 交互看图、按验厂/理由实时筛选与团队分享 | 独立封面、高清图表与拓客策略，适合汇报 | 标准拓客场景分表管理下游产品、企业与跟进状态 | 结构化留底与业务系统对接 |
 
 含交互看板的场景支持在浏览器中直接打印或导出 PDF。
-
-### 📂 适用场景与交付组合
-
-| 适用场景 | 交付组合 | 推荐关注 |
-| --- | --- | --- |
-| 单材料产业链下游拓客 | HTML 交互看板 + Word 专报 + Excel 台账 + JSON 数据 | 下游行业树、核心城市集群与带跟进状态的 5 表台账 |
-| 外贸下游买家与验厂分层挖掘 | HTML 交互看板 + Word 专报 + JSON 数据 | 外贸渗透比例、第三方验厂分层与出口产业带聚焦 |
-| 多材料下游应用生态横向对比 | HTML 交互看板 + Word 专报 + JSON 数据 | 行业重合度、验厂密度差与跨材料重合买家核验 |
-
-**快速查看示例交付物**（更多说明见 [示例总览](examples/README.md)）：
-
-| 示例场景 | 快速查看 |
-| --- | --- |
-| “芯片封装材料” 供应链潜客推荐报告 | [HTML](examples/supply_chip_materials/产业链下游拓客雷达看板_芯片封装材料.html) · [Word](examples/supply_chip_materials/产业链下游拓客分析专报_芯片封装材料.docx) · [Excel](examples/supply_chip_materials/产业链下游拓客台账_芯片封装材料.xlsx) · [JSON](examples/supply_chip_materials/data.json) · [说明](examples/supply_chip_materials/README.md) |
-| “碳化硅 vs 氮化镓” 多材料下游应用生态横向对比报告 | [HTML](examples/supply_compare_materials/多材料下游生态对比看板_碳化硅_氮化镓.html) · [Word](examples/supply_compare_materials/多材料下游应用生态对比专报_碳化硅_氮化镓.docx) · [JSON](examples/supply_compare_materials/data.json) · [说明](examples/supply_compare_materials/README.md) |
-| “碳化硅” 外贸下游买家与验厂分层分析报告 | [HTML](examples/supply_sic_export_buyers/外贸下游买家与验厂分层看板_碳化硅.html) · [Word](examples/supply_sic_export_buyers/外贸下游买家与验厂分层专报_碳化硅.docx) · [JSON](examples/supply_sic_export_buyers/data.json) · [说明](examples/supply_sic_export_buyers/README.md) |
 
 ## 💡 使用数据时，请留意
 
