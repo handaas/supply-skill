@@ -1,16 +1,16 @@
-# supply-skill：已验收示例
+# supply-skill：业务场景示例交付物
 
-本目录只展示 **4 个完全通过的真实正向场景**（最低要求4例）。
+本目录与 [README.md](../README.md)、[PRODUCT_README.md](../PRODUCT_README.md) 中的业务场景一一对应，提供可直接打开查阅的最新完整交付物组合。
 
-每例均为真实、非空、非缓存调用；技术检查、独立业务检查和离线浏览器检查全部通过。不把空数据、报错处理或仅生成页面计作通过。历史验收记录保留在本地 test-records/；本目录的 HTML/Markdown 由原 JSON 重渲染，不代表重新查询或重新验收。
+| 场景标题 | 模式 | 示例对象 | 快速查看交付物 |
+| --- | --- | --- | --- |
+| [“芯片封装材料” 供应链潜客推荐报告](supply_chip_materials/README.md) | `standard` | 芯片封装材料 | [HTML](supply_chip_materials/产业链下游拓客雷达看板_芯片封装材料.html) · [Word](supply_chip_materials/产业链下游拓客分析专报_芯片封装材料.docx) · [Excel](supply_chip_materials/产业链下游拓客台账_芯片封装材料.xlsx) · [JSON](supply_chip_materials/data.json) |
+| [“碳化硅 vs 氮化镓” 多材料下游应用生态横向对比报告](supply_compare_materials/README.md) | `compare` | 碳化硅 vs 氮化镓 | [HTML](supply_compare_materials/多材料下游生态对比看板_碳化硅_氮化镓.html) · [Word](supply_compare_materials/多材料下游应用生态对比专报_碳化硅_氮化镓.docx) · [JSON](supply_compare_materials/data.json) |
+| [“碳化硅” 外贸下游买家与验厂分层分析报告](supply_sic_export_buyers/README.md) | `export_buyers` | 碳化硅 | [HTML](supply_sic_export_buyers/外贸下游买家与验厂分层看板_碳化硅.html) · [Word](supply_sic_export_buyers/外贸下游买家与验厂分层专报_碳化硅.docx) · [JSON](supply_sic_export_buyers/data.json) |
 
-| 场景 | 真实使用需求 | 报告 |
-|---|---|---|
-| [半导体高新企业潜客](02-chip-high-tech/README.md) | 寻找芯片封装材料的高新技术下游企业，重点关注长三角地区。 | [HTML](02-chip-high-tech/report.html) / [MD](02-chip-high-tech/report.md) / [JSON](02-chip-high-tech/report.json) |
-| [光伏组件下游市场扫描](07-solar-components/README.md) | 扫描光伏玻璃和铝边框的下游产品及企业，了解潜在客户行业分布。 | [HTML](07-solar-components/report.html) / [MD](07-solar-components/report.md) / [JSON](07-solar-components/report.json) |
-| [钢铝下游行业—产品映射](09-steel-aluminum-product-map/README.md) | 请查询钢材和铝材对应的下游行业与具体产品，用于整理应用场景词表；不要承诺返回企业名单或采购线索。 | [HTML](09-steel-aluminum-product-map/report.html) / [MD](09-steel-aluminum-product-map/report.md) / [JSON](09-steel-aluminum-product-map/report.json) |
-| [工业机器人下游应用与关系样本](10-industrial-robot-downstream-relations/README.md) | 请查询工业机器人的下游应用行业、当前页候选企业和产品关联理由；不要启用高级筛选，也不要认定采购意向或合格供应商。 | [HTML](10-industrial-robot-downstream-relations/report.html) / [MD](10-industrial-robot-downstream-relations/report.md) / [JSON](10-industrial-robot-downstream-relations/report.json) |
+## 说明与归档
 
-- [逐例验收结果](results.json) · [业务复核](review.json) · [证据摘要](evidence-index.json)
-- 完整测试记录仅存于本地 test-records/live-replaced-20261027/（仅本地审计用，不随本目录发布），不属于可展示示例。
-- 当前数据与结论限于原查询时点及公开样本；覆盖率不代表准确率或低风险。
+- 场景元数据清单：[scenarios.json](scenarios.json)
+- 以上示例均由实测数据按当前规范离线复编而成；各项指标口径、样本边界及局限详见各场景子目录 `README.md` 与报告文末「口径与边界」。
+- 早期历史验收批次（2026-10-27）原始记录保留在本地 `test-records/live-replaced-20261027/`（仅本地审计留档，不随远端仓库发布）。
+- 若场景包含 HTML 交互看板/报告，支持在浏览器中直接打开、离线交互筛选以及通过打印功能导出 PDF。

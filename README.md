@@ -141,15 +141,27 @@ python3 scripts/collect_data.py --keywords 芯片封装材料 \
 
 > 注：默认不再产出独立 `.pdf` 与 `.md` 速报，且仅 `standard` 模式保留 5 工作表 Excel 跟进台账；交互式 HTML 看板原生支持 `@media print` A4 打印与实时筛选 CSV 导出。Word 专报严格执行精装标准（独立 A4 场景封面与插图、全包 `微软雅黑` + `zh-CN`、「数据洞察」、2x 高清图谱、文末两个附录）；每次编译自动通过 `verify_gate.py` 交付校验项与 **`node --check` HTML 内联 JS 语法校验**。
 
+### 快速查看示例交付物
+
+全部业务场景示例成品已整理在 [examples/README.md](examples/README.md)，点击下方链接可直接快速查看：
+
+| 示例场景 | 模式 | 快速查看 |
+| --- | --- | --- |
+| “芯片封装材料” 供应链潜客推荐报告 | `standard` | [HTML](examples/supply_chip_materials/产业链下游拓客雷达看板_芯片封装材料.html) · [Word](examples/supply_chip_materials/产业链下游拓客分析专报_芯片封装材料.docx) · [Excel](examples/supply_chip_materials/产业链下游拓客台账_芯片封装材料.xlsx) · [JSON](examples/supply_chip_materials/data.json) · [说明](examples/supply_chip_materials/README.md) |
+| “碳化硅 vs 氮化镓” 多材料下游应用生态横向对比报告 | `compare` | [HTML](examples/supply_compare_materials/多材料下游生态对比看板_碳化硅_氮化镓.html) · [Word](examples/supply_compare_materials/多材料下游应用生态对比专报_碳化硅_氮化镓.docx) · [JSON](examples/supply_compare_materials/data.json) · [说明](examples/supply_compare_materials/README.md) |
+| “碳化硅” 外贸下游买家与验厂分层分析报告 | `export_buyers` | [HTML](examples/supply_sic_export_buyers/外贸下游买家与验厂分层看板_碳化硅.html) · [Word](examples/supply_sic_export_buyers/外贸下游买家与验厂分层专报_碳化硅.docx) · [JSON](examples/supply_sic_export_buyers/data.json) · [说明](examples/supply_sic_export_buyers/README.md) |
+
 ## 目录结构与延伸阅读
 
 ```text
 supply-skill/
 ├── README.md                      # 安装、配置与使用指南
+├── PRODUCT_README.md              # 面向业务用户的产品介绍与场景说明
 ├── SKILL.md                       # 智能体使用契约、场景路由与写作规范
 ├── requirements.txt               # 本 Skill 独立运行依赖
 ├── agents/openai.yaml             # 智能体元数据定义
 ├── assets/config.example.json     # 脱敏示例配置
+├── examples/                      # 业务场景示例交付物与说明（见 examples/README.md）
 ├── references/
 │   ├── deliverable-spec.md        # 交付物规范与数据口径
 │   └── mcp-tools-reference.md     # MCP 工具参考 — supply-mcp-server
@@ -164,5 +176,7 @@ supply-skill/
 ```
 
 - [使用流程、意图路由与执行契约（SKILL.md）](SKILL.md)
+- [产品介绍与业务场景说明（PRODUCT_README.md）](PRODUCT_README.md)
+- [业务场景示例交付物总览（examples/README.md）](examples/README.md)
 - [`supply-skill` 交付物规范与数据口径](references/deliverable-spec.md)
 - [MCP 工具参考 — supply-mcp-server](references/mcp-tools-reference.md)

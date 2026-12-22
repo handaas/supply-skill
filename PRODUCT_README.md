@@ -84,6 +84,14 @@
 | 外贸下游买家与验厂分层挖掘 | HTML 交互看板 + Word 专报 + JSON 数据 | 外贸渗透比例、第三方验厂分层与出口产业带聚焦 |
 | 多材料下游应用生态横向对比 | HTML 交互看板 + Word 专报 + JSON 数据 | 行业重合度、验厂密度差与跨材料重合买家核验 |
 
+**快速查看示例交付物**（更多说明见 [示例总览](examples/README.md)）：
+
+| 示例场景 | 快速查看 |
+| --- | --- |
+| “芯片封装材料” 供应链潜客推荐报告 | [HTML](examples/supply_chip_materials/产业链下游拓客雷达看板_芯片封装材料.html) · [Word](examples/supply_chip_materials/产业链下游拓客分析专报_芯片封装材料.docx) · [Excel](examples/supply_chip_materials/产业链下游拓客台账_芯片封装材料.xlsx) · [JSON](examples/supply_chip_materials/data.json) · [说明](examples/supply_chip_materials/README.md) |
+| “碳化硅 vs 氮化镓” 多材料下游应用生态横向对比报告 | [HTML](examples/supply_compare_materials/多材料下游生态对比看板_碳化硅_氮化镓.html) · [Word](examples/supply_compare_materials/多材料下游应用生态对比专报_碳化硅_氮化镓.docx) · [JSON](examples/supply_compare_materials/data.json) · [说明](examples/supply_compare_materials/README.md) |
+| “碳化硅” 外贸下游买家与验厂分层分析报告 | [HTML](examples/supply_sic_export_buyers/外贸下游买家与验厂分层看板_碳化硅.html) · [Word](examples/supply_sic_export_buyers/外贸下游买家与验厂分层专报_碳化硅.docx) · [JSON](examples/supply_sic_export_buyers/data.json) · [说明](examples/supply_sic_export_buyers/README.md) |
+
 ## 💡 使用数据时，请留意
 
 - **留意千级检索展示上限。** 热门材料或通用器件的下游企业检索触及 1,000 家平台展示上限时，报告会明确标注“1,000+”，不会将上限截断值当作精确全库总数。
