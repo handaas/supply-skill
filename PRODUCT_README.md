@@ -27,21 +27,21 @@
 
 复制最接近的问法，换成您的信息即可。点击文件名查看成品，或浏览[全部示例](examples/README.md)。
 
-### 手上有一种材料，可以卖给哪些行业的工厂？
+### 场景一：手上有一种材料，可以卖给哪些行业的工厂？
 
 > 我们做芯片封装材料。请从下游产品找可能用到它的制造企业，按行业和城市整理，说明每家企业的产品或工艺为什么相关。
 
 **您会得到**：下游应用和配套产品清单、重点城市与候选企业跟进表。可先按工艺匹配程度筛选，再向工厂确认是否采购。  
 **交付文件**：[HTML 交互看板](examples/supply_chip_materials/产业链下游拓客雷达看板_芯片封装材料.html) · [Word 专报](examples/supply_chip_materials/产业链下游拓客分析专报_芯片封装材料.docx) · [Excel 台账](examples/supply_chip_materials/产业链下游拓客台账_芯片封装材料.xlsx) · [JSON 数据](examples/supply_chip_materials/data.json) ｜ [单材料产业链下游拓客 · 示例说明](examples/supply_chip_materials/README.md)
 
-### 开发出口型客户，哪些生产企业有第三方验厂记录？
+### 场景二：开发出口型客户，哪些生产企业有第三方验厂记录？
 
 > 请帮我找碳化硅下游有外贸业务的企业，按省市看产业带，分开标出工厂型企业和有第三方验厂记录的企业。
 
 **您会得到**：出口型下游企业的区域分布、生产属性和验厂情况，便于选择重点产业带，再核对验厂日期与适用产品。  
 **交付文件**：[HTML 交互看板](examples/supply_sic_export_buyers/外贸下游买家与验厂分层看板_碳化硅.html) · [Word 专报](examples/supply_sic_export_buyers/外贸下游买家与验厂分层专报_碳化硅.docx) · [JSON 数据](examples/supply_sic_export_buyers/data.json) ｜ [外贸下游买家与验厂分层挖掘 · 示例说明](examples/supply_sic_export_buyers/README.md)
 
-### 两条产品线能否共用客户名单或销售团队？
+### 场景三：两条产品线能否共用客户名单或销售团队？
 
 > 我们同时做碳化硅和氮化镓。请比较两种材料的下游行业、出口企业和已验厂工厂，分清哪些只是分布在相同省份，哪些确实是同一家候选买家。
 
